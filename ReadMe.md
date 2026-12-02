@@ -53,4 +53,6 @@ xZip 基于 [NanaZip](https://github.com/M2Team/NanaZip) 和 [7-Zip](https://www
 
 ## 上游与许可
 
+xZip 的原创定制部分采用 [MIT 许可](LICENSE-XZIP.txt)。NanaZip、7-Zip 和第三方组件沿用各自许可。
+
 当前版本基于 NanaZip 7.0.1882.0 和 7-Zip 26.05。各组件的许可证及版权声明见 [License.md](License.md)。

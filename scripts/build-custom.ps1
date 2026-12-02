@@ -209,6 +209,9 @@ foreach ($file in $requiredFiles) {
     if (-not $found) { throw "Required distribution file not found: $file" }
 }
 
+# Distribute xZip's original-code license alongside the upstream License.md.
+Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE-XZIP.txt') -Destination $distDir -Force
+
 # Copy primary executable NanaZip.exe as xZip.exe
 Copy-Item -LiteralPath $mainExe -Destination (Join-Path $distDir 'xZip.exe') -Force
 

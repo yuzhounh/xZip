@@ -53,4 +53,6 @@ Build outputs are written to `dist/`. See the [build instructions](Documents/Cus
 
 ## Upstream and licensing
 
+The original xZip customizations are licensed under the [MIT License](LICENSE-XZIP.txt). NanaZip, 7-Zip, and third-party components retain their respective licenses.
+
 This version is based on NanaZip 7.0.1882.0 and 7-Zip 26.05. See [License.md](License.md) for the component licenses and copyright notices.
