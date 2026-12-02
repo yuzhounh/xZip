@@ -22,7 +22,7 @@
 xZip 基于 [NanaZip](https://github.com/M2Team/NanaZip) 和 [7-Zip](https://www.7-zip.org/)，提供原生 Win32 文件管理器和压缩操作窗口。支持创建 ZIP、7z，打开和解压其他受支持的归档格式。
 
 <p align="center">
-  <img src="Documents/xZip-Main-Window.png" width="800" alt="xZip 主界面，显示菜单、工具栏和示例文件列表">
+  <img src="Documents/xZip-File-Manager.png" width="800" alt="xZip 主界面，显示菜单、工具栏和示例文件列表">
 </p>
 
 ## 功能特点
