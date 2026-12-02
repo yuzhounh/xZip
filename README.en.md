@@ -22,7 +22,7 @@
 xZip builds on [NanaZip](https://github.com/M2Team/NanaZip) and [7-Zip](https://www.7-zip.org/) and provides a native Win32 file manager and archive operation dialogs. Create ZIP and 7z archives, or open and extract other supported archive formats.
 
 <p align="center">
-  <img src="Documents/xZip-Extraction-Progress.png" width="620" alt="xZip extraction dialog showing progress, speed, and file count">
+  <img src="Documents/xZip-Main-Window.png" width="800" alt="xZip main window showing the menus, toolbar, and sample file list">
 </p>
 
 ## Features
