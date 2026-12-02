@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
 
-[xml]$versionProps = Get-Content -LiteralPath 'NanaZip.Project\NanaZip.Project.Version.props'
+[xml]$versionProps = Get-Content -LiteralPath 'src\NanaZip.Project\NanaZip.Project.Version.props'
 $upstreamVersion = $versionProps.Project.PropertyGroup.NanaZipUpstreamVersion
 if (-not $upstreamVersion) { throw 'NanaZipUpstreamVersion is not defined in NanaZip.Project.Version.props' }
 

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PROJECT:    NanaZip
+  FILE:       NanaZip.Modern.props
+  PURPOSE:    MSBuild Properties for NanaZip.Modern
+
+  LICENSE:    The MIT License
+
+  MAINTAINER: MouriNaruto (Kenji.Mouri@outlook.com)
+-->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <IncludePath>$(MSBuildThisFileDirectory);$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <!-- **************** NanaZip Modification Start **************** -->
+  <!-- Prebuilt NanaZip.Modern.lib link dependency removed for prebuilt mode; wrapper remains locally compiled. -->
+  <!-- **************** NanaZip Modification End **************** -->
+  <Target Name="NanaZipModernBuildSource" BeforeTargets="BeforeClCompile">
+    <ItemGroup>
+      <ClCompile Include="$(MSBuildThisFileDirectory)NanaZip.Modern.Wrapper.cpp" />
+    </ItemGroup>
+  </Target>
+</Project>

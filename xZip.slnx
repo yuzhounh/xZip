@@ -6,8 +6,8 @@
     <BuildType Name="Release" />
     <Platform Name="x64" />
   </Configurations>
-  <Project Path="NanaZip.UI.Classic/NanaZip.vcxproj" />
-  <Project Path="NanaZip.Universal/NanaZip.Universal.Windows.vcxproj" />
-  <Project Path="NanaZip.UI.Modern/NanaZip.ShellExtension.vcxproj" />
+  <Project Path="src/NanaZip.UI.Classic/NanaZip.vcxproj" />
+  <Project Path="src/NanaZip.Universal/NanaZip.Universal.Windows.vcxproj" />
+  <Project Path="src/NanaZip.UI.Modern/NanaZip.ShellExtension.vcxproj" />
 </Solution>
 <!-- **************** NanaZip Modification End **************** -->

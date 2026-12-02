@@ -40,7 +40,7 @@ OutputDir=..\dist
 OutputBaseFilename=xZip-v{#MyAppVersion}-win-x64-Setup
 ; **************** NanaZip Modification Start ****************
 ; Use the same generated alpha icon as the application and its shortcuts.
-SetupIconFile=..\Assets\NanaZip.ico
+SetupIconFile=..\src\Assets\NanaZip.ico
 ; **************** NanaZip Modification End ****************
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64

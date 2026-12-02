@@ -1,5 +1,5 @@
 // **************** NanaZip Modification Start ****************
-#include "../K7User/K7User.DialogTextLayout.h"
+#include "../src/K7User/K7User.DialogTextLayout.h"
 #include <cstdlib>
 #include <iostream>
 #pragma comment(lib, "user32.lib")

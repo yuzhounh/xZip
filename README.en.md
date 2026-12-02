@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Assets/OriginalAssets/NanaZip/Standard/Standard_128.png" width="112" alt="xZip logo">
+  <img src="src/Assets/OriginalAssets/NanaZip/Standard/Standard_128.png" width="112" alt="xZip logo">
 </p>
 
 <h1 align="center">xZip</h1>
@@ -24,6 +24,8 @@ xZip builds on [NanaZip](https://github.com/M2Team/NanaZip) and [7-Zip](https://
 <p align="center">
   <img src="Documents/xZip-File-Manager.png" width="800" alt="xZip main window showing the menus, toolbar, and sample file list">
 </p>
+
+Version 0.5 groups active source and resources under [src](src/README.md) and removes unused upstream build files. The Windows interface and archive workflows retain their existing behavior.
 
 ## Features
 

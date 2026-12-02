@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Assets/OriginalAssets/NanaZip/Standard/Standard_128.png" width="112" alt="xZip logo">
+  <img src="src/Assets/OriginalAssets/NanaZip/Standard/Standard_128.png" width="112" alt="xZip logo">
 </p>
 
 <h1 align="center">xZip</h1>
@@ -24,6 +24,8 @@ xZip 基于 [NanaZip](https://github.com/M2Team/NanaZip) 和 [7-Zip](https://www
 <p align="center">
   <img src="Documents/xZip-File-Manager.png" width="800" alt="xZip 主界面，显示菜单、工具栏和示例文件列表">
 </p>
+
+0.5 将在用的源码和资源集中到 [src](src/README.md)，并清理了旧上游构建文件。Windows 界面和归档操作继续沿用原有行为。
 
 ## 功能特点
 

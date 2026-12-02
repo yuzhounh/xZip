@@ -46,7 +46,7 @@ if (-not $iscc) {
 if (-not $iscc) { throw 'Inno Setup compiler (ISCC.exe) is required but was not found.' }
 
 # Read Version from NanaZip.Project.Version.props
-[xml]$versionProps = Get-Content -LiteralPath 'NanaZip.Project\NanaZip.Project.Version.props'
+[xml]$versionProps = Get-Content -LiteralPath 'src\NanaZip.Project\NanaZip.Project.Version.props'
 $version = $versionProps.Project.PropertyGroup.XZipVersion
 if ($version -notmatch '^[0-9]+\.[0-9]+(\.[0-9]+)?$') {
     throw 'Set XZipVersion in NanaZip.Project.Version.props to major.minor or major.minor.patch.'
@@ -124,7 +124,7 @@ New-Item -ItemType Directory -Path $buildOutput -Force | Out-Null
 
 # Generate import libraries from .def files using the discovered lib.exe
 foreach ($name in @('K7Base', 'K7User')) {
-    $defFile = Join-Path $name "$name.def"
+    $defFile = Join-Path (Join-Path 'src' $name) "$name.def"
     if (-not (Test-Path $defFile)) { throw "Definition file not found: $defFile" }
     Invoke-Checked { & $lib /nologo /machine:x64 "/def:$defFile" "/name:$name.dll" "/out:$buildOutput\$name.lib" }
 }
@@ -136,14 +136,14 @@ $common = @('-p:Configuration=Release', '-p:Platform=x64', '-p:PlatformToolset=v
     '-nologo', '-verbosity:minimal')
 
 if ($GenerateAssets) {
-    Invoke-Checked { dotnet run --project NanaZip.ProjectAssetsGenerator/NanaZip.ProjectAssetsGenerator.csproj -- --custom }
+    Invoke-Checked { dotnet run --project src/NanaZip.ProjectAssetsGenerator/NanaZip.ProjectAssetsGenerator.csproj -- --custom }
 }
 
 # Compile Pure Win32 projects
 $projects = @(
-    'NanaZip.UI.Classic/NanaZip.vcxproj',
-    'NanaZip.Universal/NanaZip.Universal.Windows.vcxproj',
-    'NanaZip.UI.Modern/NanaZip.ShellExtension.vcxproj'
+    'src/NanaZip.UI.Classic/NanaZip.vcxproj',
+    'src/NanaZip.Universal/NanaZip.Universal.Windows.vcxproj',
+    'src/NanaZip.UI.Modern/NanaZip.ShellExtension.vcxproj'
 )
 
 foreach ($project in $projects) {
@@ -226,7 +226,7 @@ foreach ($pair in @(
         @('StoreLogo.scale-100.png', 'StoreLogo.png'),
         @('Square150x150Logo.scale-100.png', 'Square150x150Logo.png'),
         @('Square44x44Logo.scale-100.png', 'Square44x44Logo.png'))) {
-    $src = Join-Path 'Assets\PackageAssets' $pair[0]
+    $src = Join-Path 'src\Assets\PackageAssets' $pair[0]
     if (-not (Test-Path -LiteralPath $src)) { throw "Sparse package asset missing: $src" }
     Copy-Item -LiteralPath $src -Destination (Join-Path $sparseAssets $pair[1]) -Force
 }
