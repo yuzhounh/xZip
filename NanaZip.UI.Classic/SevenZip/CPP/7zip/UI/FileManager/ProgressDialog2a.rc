@@ -1,0 +1,57 @@
+// **************** NanaZip Modification Start ****************
+#define y0 m
+#define y1 (y0 + k)
+#define y2 (y1 + k)
+#define y3 (y2 + k)
+#define pathY (y3 + k + 2)
+#define barY (pathY + k + 2)
+#define yc (barY + z1s + 5 + bys)
+#define colWidth 132
+#define col2 (m + colWidth + 8)
+#define lblWidth 66
+#define valWidth (colWidth - lblWidth)
+
+DIALOG_ID DIALOG 0, 0, xs, ys MY_MODAL_RESIZE_DIALOG_STYLE MY_FONT
+CAPTION "Progress"
+{
+  DEFPUSHBUTTON "&Background", IDB_PROGRESS_BACKGROUND, bx3, by, bxs, bys
+  PUSHBUTTON    "&Pause",      IDB_PAUSE,               bx2, by, bxs, bys
+  PUSHBUTTON    "Cancel",      IDCANCEL,                bx1, by, bxs, bys
+
+  LTEXT "Elapsed time:",   IDT_PROGRESS_ELAPSED,   m, y0, lblWidth, 8
+  LTEXT "Remaining time:", IDT_PROGRESS_REMAINING, m, y1, lblWidth, 8
+  LTEXT "Speed:",          IDT_PROGRESS_SPEED,     m, y2, lblWidth, 8
+  LTEXT "Files:",          IDT_PROGRESS_FILES,     m, y3, lblWidth, 8
+  RTEXT "", IDT_PROGRESS_ELAPSED_VAL,   m + lblWidth, y0, valWidth, MY_TEXT_NOPREFIX
+  RTEXT "", IDT_PROGRESS_REMAINING_VAL, m + lblWidth, y1, valWidth, MY_TEXT_NOPREFIX
+  RTEXT "", IDT_PROGRESS_SPEED_VAL,     m + lblWidth, y2, valWidth, MY_TEXT_NOPREFIX
+  RTEXT "", IDT_PROGRESS_FILES_VAL,     m + lblWidth, y3, valWidth, MY_TEXT_NOPREFIX
+
+  LTEXT "Total size:",        IDT_PROGRESS_TOTAL,     col2, y0, lblWidth, 8
+  LTEXT "Processed:",         IDT_PROGRESS_PROCESSED, col2, y1, lblWidth, 8
+  LTEXT "Compressed size:",   IDT_PROGRESS_PACKED,    col2, y2, lblWidth, 8
+  LTEXT "Compression ratio:", IDT_PROGRESS_RATIO,     col2, y3, lblWidth, 8
+  RTEXT "", IDT_PROGRESS_TOTAL_VAL,     col2 + lblWidth, y0, valWidth, MY_TEXT_NOPREFIX
+  RTEXT "", IDT_PROGRESS_PROCESSED_VAL, col2 + lblWidth, y1, valWidth, MY_TEXT_NOPREFIX
+  RTEXT "", IDT_PROGRESS_PACKED_VAL,    col2 + lblWidth, y2, valWidth, MY_TEXT_NOPREFIX
+  RTEXT "", IDT_PROGRESS_RATIO_VAL,     col2 + lblWidth, y3, valWidth, MY_TEXT_NOPREFIX
+
+  CONTROL "", IDT_PROGRESS_FILE_NAME, "Static", SS_NOPREFIX | SS_NOTIFY | SS_LEFTNOWORDWRAP, m, pathY, xc, 10
+  CONTROL "", IDC_PROGRESS1, "msctls_progress32", PBS_SMOOTH, m, barY, xc, z1s
+  LTEXT "Errors:", IDT_PROGRESS_ERRORS, m, barY, lblWidth, 8, NOT WS_VISIBLE
+  LTEXT "", IDT_PROGRESS_ERRORS_VAL, m + lblWidth, barY, valWidth, 8, NOT WS_VISIBLE
+  CONTROL "", IDL_PROGRESS_MESSAGES, "SysListView32",
+      LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | LVS_NOSORTHEADER |
+      WS_BORDER | WS_TABSTOP | NOT WS_VISIBLE, m, barY, xc, 1
+}
+#undef y0
+#undef y1
+#undef y2
+#undef y3
+#undef pathY
+#undef barY
+#undef colWidth
+#undef col2
+#undef lblWidth
+#undef valWidth
+// **************** NanaZip Modification End ****************

@@ -1,0 +1,22 @@
+// **************** NanaZip Modification Start ****************
+// Unified compact Win32 dialog layout matching SplitDialog and CompressDialog.
+// **************** NanaZip Modification End ****************
+#include "CopyDialogRes.h"
+#include "../../GuiCommon.rc"
+
+#define xc 280
+#define yc 112
+
+#define lblW 56
+
+IDD_COPY  DIALOG  0, 0, xs, ys  MY_MODAL_DIALOG_STYLE  MY_FONT
+CAPTION "Copy"
+BEGIN
+  LTEXT       "&Copy to:", IDT_COPY, m, 10, lblW, 8
+  COMBOBOX    IDC_COPY, m + lblW, 8, xc - lblW - bxsDots - 4, 64, MY_COMBO_WITH_EDIT
+  PUSHBUTTON  "...", IDB_COPY_SET_PATH, xs - m - bxsDots, 8, bxsDots, bys, WS_GROUP
+  CONTROL     "", IDT_COPY_INFO, "Static", SS_LEFT | SS_NOPREFIX, m, 26, xc, 62
+  PUSHBUTTON  "Extract all", IDB_COPY_EXTRACT_ALL, m, 92, bxs, bys
+  DEFPUSHBUTTON  "OK",     IDOK,     xs - m - bxs - bxs - 8, 92, bxs, bys, WS_GROUP
+  PUSHBUTTON     "Cancel", IDCANCEL, xs - m - bxs, 92, bxs, bys
+END

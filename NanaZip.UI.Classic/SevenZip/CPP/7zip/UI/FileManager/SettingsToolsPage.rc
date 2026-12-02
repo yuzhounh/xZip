@@ -1,0 +1,31 @@
+// **************** NanaZip Modification Start ****************
+#include "SettingsPageRes.h"
+#include "../../GuiCommon.rc"
+
+#undef xc
+#undef yc
+#define xc 240
+#define yc 152
+
+IDD_SETTINGS_TOOLS MY_PAGE
+CAPTION "Tools"
+BEGIN
+  LTEXT "Compression and decompression performance", IDT_SETTINGS_BENCHMARK_HELP, m, 12, xc, 12
+  PUSHBUTTON "Benchmark...", IDB_SETTINGS_BENCHMARK, m, 32, 112, bys
+END
+
+IDD_SETTINGS_ABOUT MY_PAGE
+CAPTION "About"
+BEGIN
+  // Keep one attribution heading above the aligned upstream rows.
+  CONTROL "", IDT_SETTINGS_ABOUT_ICON, "Static", SS_OWNERDRAW, m, 8, 28, 28
+  LTEXT "xZip", IDT_SETTINGS_ABOUT_NAME, m + 36, 8, xc - 36, 24, SS_CENTERIMAGE
+  LTEXT "Built on the following open-source projects", IDT_SETTINGS_ABOUT_HELP, m, 44, xc, 12
+  LTEXT "NanaZip", IDT_SETTINGS_NANAZIP_NAME, m, 64, bx2 - m - 8, bys, SS_CENTERIMAGE
+  PUSHBUTTON "Website", IDB_SETTINGS_WEBSITE, bx2, 64, bxs, bys
+  PUSHBUTTON "GitHub", IDB_SETTINGS_GITHUB, bx1, 64, bxs, bys
+  LTEXT "7-Zip", IDT_SETTINGS_7ZIP_NAME, m, 86, bx2 - m - 8, bys, SS_CENTERIMAGE
+  PUSHBUTTON "Website", IDB_SETTINGS_7ZIP_WEBSITE, bx2, 86, bxs, bys
+  PUSHBUTTON "GitHub", IDB_SETTINGS_7ZIP_GITHUB, bx1, 86, bxs, bys
+END
+// **************** NanaZip Modification End ****************

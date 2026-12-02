@@ -1,0 +1,49 @@
+# **************** NanaZip Modification Start ****************
+name: Build xZip x64
+
+on:
+  workflow_dispatch:
+
+env:
+  POWERSHELL_TELEMETRY_OPTOUT: 1
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: 'recursive'
+      - uses: microsoft/setup-msbuild@v3
+      - name: Prepare runtime binaries
+        run: |
+          scripts/prepare-runtime.ps1 -Download
+      - name: Build and package
+        run: |
+          scripts/build-custom.ps1 -ShellIdentityMode None
+      - name: Check native shell without Explorer or registration
+        shell: pwsh
+        run: |
+          & .\scripts\compile-smoke.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = @(Get-ChildItem -LiteralPath dist/Builds -Recurse -File -Filter NanaZip.ShellExtension.dll)
+          if ($dll.Count -ne 1) { throw 'Expected the single payload produced by this clean CI build.' }
+          & .\Output\shell-menu-smoke.exe "--dll=$($dll[0].FullName)" "$PWD\ReadMe.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Setup installer
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: xZip_Setup
+          path: dist/xZip-v*-win-x64-Setup.exe
+      - name: Upload Portable archive
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: xZip_Portable
+          path: dist/xZip-v*-win-x64-Portable.zip
+      - name: Upload build logs
+        uses: actions/upload-artifact@v7.0.1
+        if: "!cancelled()"
+        with:
+          name: xZip_BuildLogs
+          path: dist/Builds/**/build-*.log
+# **************** NanaZip Modification End ****************

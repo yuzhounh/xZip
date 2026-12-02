@@ -1,0 +1,22 @@
+// **************** NanaZip Modification Start ****************
+// Two inline label/box rows (label left, box right), uniform 21-DLU pitch,
+// both boxes the same width, compact fixed-size layout. No file-name line.
+// **************** NanaZip Modification End ****************
+#include "SplitDialogRes.h"
+#include "../../GuiCommon.rc"
+
+#define xc 220
+#define yc 56
+
+#define lblW 56
+
+IDD_SPLIT  DIALOG  0, 0, xs, ys  MY_MODAL_DIALOG_STYLE  MY_FONT
+CAPTION "Split"
+BEGIN
+  LTEXT       "&Split to:", IDT_SPLIT_PATH, m, 10, lblW, 8
+  COMBOBOX    IDC_SPLIT_PATH, m + lblW, 8, xc - lblW - bxsDots - 4, 64, MY_COMBO_WITH_EDIT
+  PUSHBUTTON  "...", IDB_SPLIT_PATH, xs - m - bxsDots, 8, bxsDots, bys, WS_GROUP
+  LTEXT       "&Split size:", IDT_SPLIT_VOLUME, m, 31, lblW, 8
+  COMBOBOX    IDC_SPLIT_VOLUME, m + lblW, 29, xc - lblW - bxsDots - 4, 52, MY_COMBO_WITH_EDIT
+  OK_CANCEL
+END

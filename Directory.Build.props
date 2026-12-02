@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <PropertyGroup>
+    <MileProjectOutputPath>$(MSBuildThisFileDirectory)Output\</MileProjectOutputPath>
+  </PropertyGroup>
+  <!-- **************** NanaZip Modification Start ****************
+       Mile.Mobility is declared by both the K7 props and the K7 project files,
+       which NuGet reports as NU1504 for every dependent project. The duplicate
+       is intentional upstream, and removing either declaration also drops the
+       include directory it contributes, so silence the warning instead. -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);NU1504</NoWarn>
+  </PropertyGroup>
+  <!-- **************** NanaZip Modification End **************** -->
+  <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Build.props" />
+</Project>

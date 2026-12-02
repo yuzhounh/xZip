@@ -1,0 +1,100 @@
+#include "ExtractDialogRes.h"
+#include "../../GuiCommon.rc"
+
+#define xc 336
+#define yc 122
+
+#undef gL
+#undef g2x
+#undef g2x2
+#undef g2xs
+#undef g2xs2
+
+// Uniform 21-DLU vertical pitch; labels inline-left, boxes aligned.
+#define gL 168
+#define gSpace 16
+#define g2x (m + gL + gSpace)
+#define g2x2 (g2x + 4)
+#define g2xs (xc - gL - gSpace)
+#define g2xs2 (g2xs - 8)
+
+#define lblW 72
+
+IDD_EXTRACT  DIALOG  0, 0, xs, ys  MY_MODAL_DIALOG_STYLE  MY_FONT
+CAPTION "Extract"
+BEGIN
+  LTEXT     "E&xtract to:", IDT_EXTRACT_EXTRACT_TO, m, 10, lblW, 8
+  // **************** NanaZip Modification Start ****************
+  COMBOBOX  IDC_EXTRACT_PATH, m + lblW, 8, xc - bxsDots - 4 - lblW, 100, MY_COMBO_WITH_EDIT
+  // **************** NanaZip Modification End ****************
+  PUSHBUTTON  "...", IDB_EXTRACT_SET_PATH, xs - m - bxsDots, 8, bxsDots, bys, WS_GROUP
+
+  LTEXT     "Create subfolder:", IDT_EXTRACT_NAME, m, 32, lblW, 8
+  COMBOBOX  IDC_EXTRACT_NAME_ENABLE, m + lblW, 30, gL - lblW, 60, MY_COMBO
+
+  LTEXT     "Path mode:", IDT_EXTRACT_PATH_MODE, m, 53, lblW, 8
+  COMBOBOX  IDC_EXTRACT_PATH_MODE, m + lblW, 51, gL - lblW, 140, MY_COMBO
+
+  LTEXT     "Overwrite mode:", IDT_EXTRACT_OVERWRITE_MODE, m, 74, lblW, 8
+  COMBOBOX  IDC_EXTRACT_OVERWRITE_MODE, m + lblW, 72, gL - lblW, 140, MY_COMBO
+
+  LTEXT     "Eliminate duplicate folder:", IDT_EXTRACT_ELIM_DUP, m, 95, lblW, 8
+  COMBOBOX  IDC_EXTRACT_ELIM_DUP, m + lblW, 93, gL - lblW, 60, MY_COMBO
+
+  // **************** NanaZip Modification Start ****************
+  LTEXT     "Password", IDG_PASSWORD, g2x, 53, 40, 8
+  EDITTEXT  IDE_EXTRACT_PASSWORD, g2x + 40, 51, g2xs - 40, 14, ES_PASSWORD | ES_AUTOHSCROLL
+  // **************** NanaZip Modification End ****************
+  CONTROL   "Show Password", IDX_PASSWORD_SHOW, MY_CHECKBOX, g2x, 60, 1, 1, NOT WS_VISIBLE
+
+  CONTROL   "Restore file security", IDX_EXTRACT_NT_SECUR, MY_CHECKBOX,
+            g2x, 74, g2xs, 10
+
+  // **************** NanaZip Modification Start ****************
+  CONTROL   "&Open folder after extract", IDX_EXTRACT_OPEN_FOLDER, MY_CHECKBOX,
+            g2x, 95, g2xs, 10
+  // **************** NanaZip Modification End ****************
+
+  // **************** NanaZip Modification Start ****************
+  DEFPUSHBUTTON  "OK",     IDOK,     bx2, by, bxs, bys, WS_GROUP
+  PUSHBUTTON     "Cancel", IDCANCEL, bx1, by, bxs, bys
+  // **************** NanaZip Modification End ****************
+END
+
+
+#ifdef UNDER_CE
+
+#undef m
+#define m 4
+
+#undef xc
+#undef yc
+
+#define xc 152
+#define yc 128
+
+#undef g1xs
+
+#define g1xs 64
+
+IDD_EXTRACT_2  DIALOG  0, 0, xs, ys  MY_MODAL_DIALOG_STYLE  MY_FONT
+CAPTION "Extract"
+BEGIN
+  LTEXT     "E&xtract to:", IDT_EXTRACT_EXTRACT_TO, m, m, xc - bxsDots - 8, 8
+  COMBOBOX  IDC_EXTRACT_PATH, m, m + 12, xc - bxsDots - 8, 100, MY_COMBO_WITH_EDIT
+  PUSHBUTTON  "...", IDB_EXTRACT_SET_PATH, xs - m - bxsDots, m + 12 - 3, bxsDots, bys, WS_GROUP
+
+  LTEXT     "Path mode:", IDT_EXTRACT_PATH_MODE, m, m + 36, g1xs, 8
+  COMBOBOX  IDC_EXTRACT_PATH_MODE, m + g1xs, m + 36, xc - g1xs, 100, MY_COMBO
+
+  LTEXT     "Overwrite mode:", IDT_EXTRACT_OVERWRITE_MODE, m, m + 56, g1xs, 8
+  COMBOBOX  IDC_EXTRACT_OVERWRITE_MODE, m + g1xs, m + 56, xc - g1xs, 100, MY_COMBO
+
+  LTEXT     "Password", IDG_PASSWORD, m, m + 76, g1xs, 8
+  EDITTEXT  IDE_EXTRACT_PASSWORD, m + g1xs, m + 76, xc - g1xs, 14, ES_PASSWORD | ES_AUTOHSCROLL
+  CONTROL   "Show Password", IDX_PASSWORD_SHOW, MY_CHECKBOX, m, m + 92, xc, 10
+
+  OK_CANCEL
+END
+
+#endif

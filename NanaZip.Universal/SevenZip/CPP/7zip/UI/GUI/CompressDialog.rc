@@ -1,0 +1,222 @@
+#include "CompressDialogRes.h"
+#include "../../GuiCommon.rc"
+
+#define xc 324
+#define yc 302
+
+#undef gSize
+#undef gSpace
+#undef g0xs
+#undef g1x
+#undef g1xs
+#undef g2xs
+#undef g3x
+#undef g3xs
+#undef g4x
+#undef g4x2
+#undef g4xs
+#undef g4xs2
+
+// Two equal-width columns; every box (except the archive row) is the same width.
+// Column = label(58) + box(96) = 154. All rows share a uniform 21-DLU vertical pitch.
+#define gSize 154
+#define gSpace 16
+#define g1xs 96
+#define g0xs (gSize - g1xs)
+#define g1x  (m + g0xs)
+
+#define g3xs 52
+#define g2xs (gSize - g3xs)
+#define g3x  (m + g2xs)
+
+#define g4x (m + gSize + gSpace)
+#define g4x2 (g4x + 4)
+#define g4xs (xc - gSize - gSpace)
+#define g4xs2 (g4xs - 8)
+
+#define yOpt 92
+
+#define xArcFolderOffs 58
+
+#undef GROUP_Y_SIZE
+#undef GROUP_Y_SIZE_ENCRYPT
+#ifdef UNDER_CE
+#define GROUP_Y_SIZE 8
+#define GROUP_Y_SIZE_ENCRYPT 8
+#else
+#define GROUP_Y_SIZE 64
+#define GROUP_Y_SIZE_ENCRYPT 96
+#endif
+
+#define yPsw (yOpt + GROUP_Y_SIZE + 8)
+
+IDD_COMPRESS  DIALOG  0, 0, xs, ys  MY_MODAL_DIALOG_STYLE  MY_FONT
+CAPTION "Add to Archive"
+BEGIN
+  LTEXT     "Save to:", IDT_COMPRESS_ARCHIVE_LOCATION, m, 10, xArcFolderOffs, 8
+  CONTROL   "", IDT_COMPRESS_ARCHIVE_FOLDER, "Static", SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, m + xArcFolderOffs, 10, xc - xArcFolderOffs, 8
+  LTEXT    "&Archive:", IDT_COMPRESS_ARCHIVE, m, 31, xArcFolderOffs, 8
+  COMBOBOX  IDC_COMPRESS_ARCHIVE, m + xArcFolderOffs, 29, xc - bxsDots - 12 - xArcFolderOffs, 126, MY_COMBO_WITH_EDIT
+  PUSHBUTTON  "...", IDB_COMPRESS_SET_ARCHIVE, xs - m - bxsDots, 29, bxsDots, bys, WS_GROUP
+
+  LTEXT     "Archive &format:", IDT_COMPRESS_FORMAT,      m,  52, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_FORMAT, g1x, 50, g1xs, 80, MY_COMBO | CBS_SORT
+
+  LTEXT     "Compression &level:", IDT_COMPRESS_LEVEL,    m,  73, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_LEVEL,  g1x, 71, g1xs, 80, MY_COMBO
+
+  LTEXT     "Compression &method:", IDT_COMPRESS_METHOD,  m,  94, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_METHOD, g1x, 92, g1xs, 80, MY_COMBO
+
+  LTEXT     "&Dictionary size:", IDT_COMPRESS_DICTIONARY, m, 115, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_DICTIONARY, g1x, 113, g1xs, 167, MY_COMBO
+
+  LTEXT     "&Word size:", IDT_COMPRESS_ORDER,            m, 136, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_ORDER,  g1x, 134, g1xs, 140, MY_COMBO
+
+  LTEXT     "&Solid Block size:", IDT_COMPRESS_SOLID,     m, 157, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_SOLID,  g1x, 155, g1xs, 140, MY_COMBO
+
+  LTEXT     "Number of CPU &threads:", IDT_COMPRESS_THREADS, m, 178, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_THREADS,  g1x, 176, g1xs, 140, MY_COMBO
+
+  LTEXT     "Memory usage for Compressing:", IDT_COMPRESS_MEMORY,      m, 199, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_MEM_USE,  g1x, 197, g1xs, 140, MY_COMBO
+
+  LTEXT     "Memory usage for Decompressing:", IDT_COMPRESS_MEMORY_DE, m, 220, g0xs, 8
+  RTEXT     "", IDT_COMPRESS_MEMORY_DE_VALUE, g1x, 220, g1xs, MY_TEXT_NOPREFIX
+
+  LTEXT     "Split to &volumes:", IDT_SPLIT_TO_VOLUMES, m, 241, g0xs, 8
+  COMBOBOX  IDC_COMPRESS_VOLUME, g1x, 239, g1xs, 73, MY_COMBO_WITH_EDIT
+
+  LTEXT     "Parameters:", IDT_COMPRESS_PARAMETERS, m, 262, g0xs, 8
+  EDITTEXT  IDE_COMPRESS_PARAMETERS, g1x, 260, g1xs, 14, ES_AUTOHSCROLL
+
+  PUSHBUTTON  "Options", IDB_COMPRESS_OPTIONS, m, 287, bxs, bys
+  LTEXT     "", IDT_COMPRESS_OPTIONS, m + bxs + m, 289, gSize - bxs - m, 16, SS_NOPREFIX
+
+  LTEXT     "&Update mode:", IDT_COMPRESS_UPDATE_MODE, g4x, 52, 58, 8
+  COMBOBOX  IDC_COMPRESS_UPDATE_MODE, g4x + 58, 50, g4xs - 58, 80, MY_COMBO
+
+  LTEXT     "Path mode:", IDT_COMPRESS_PATH_MODE, g4x, 73, 58, 8
+  COMBOBOX  IDC_COMPRESS_PATH_MODE, g4x + 58, 71, g4xs - 58, 80, MY_COMBO
+
+  GROUPBOX  "Options", IDG_COMPRESS_OPTIONS, g4x, yOpt, g4xs, GROUP_Y_SIZE
+
+  CONTROL   "Create SF&X archive", IDX_COMPRESS_SFX, MY_CHECKBOX,
+            g4x2, yOpt + 14, g4xs2, 10
+  CONTROL   "Compress shared files", IDX_COMPRESS_SHARED, MY_CHECKBOX,
+            g4x2, yOpt + 30, g4xs2, 10
+  CONTROL   "Delete files after compression", IDX_COMPRESS_DEL, MY_CHECKBOX,
+            g4x2, yOpt + 46, g4xs2, 10
+
+  GROUPBOX  "Encryption", IDG_COMPRESS_ENCRYPTION, g4x, yPsw, g4xs, GROUP_Y_SIZE_ENCRYPT
+
+  LTEXT     "Enter &password:", IDT_PASSWORD_ENTER, g4x2, yPsw + 14, 50, 8
+  EDITTEXT  IDE_COMPRESS_PASSWORD1, g4x2 + 50, yPsw + 12, g4xs2 - 50, 14, ES_PASSWORD | ES_AUTOHSCROLL
+  LTEXT     "Reenter password:", IDT_PASSWORD_REENTER, g4x2, yPsw + 34, 50, 8
+  EDITTEXT  IDE_COMPRESS_PASSWORD2, g4x2 + 50, yPsw + 32, g4xs2 - 50, 14, ES_PASSWORD | ES_AUTOHSCROLL
+
+  // The "show password" toggle is drawn as an eye inside the field.
+  CONTROL   "Show Password", IDX_PASSWORD_SHOW, MY_CHECKBOX,
+            g4x2, yPsw + 90, 1, 1
+
+  LTEXT     "&Encryption method:", IDT_COMPRESS_ENCRYPTION_METHOD, g4x2, yPsw + 54, 50, 8
+  COMBOBOX  IDC_COMPRESS_ENCRYPTION_METHOD, g4x2 + 50, yPsw + 52, g4xs2 - 50,  198, MY_COMBO
+
+  LTEXT     "Encrypt file names", IDX_COMPRESS_ENCRYPT_FILE_NAMES, g4x2, yPsw + 74, 50, 8
+  COMBOBOX  IDC_COMPRESS_ENCRYPT_FILE_NAMES, g4x2 + 50, yPsw + 72, g4xs2 - 50, 60, MY_COMBO
+
+  // **************** NanaZip Modification Start ****************
+  // Buttons share the "Options" row so no empty band is left at the bottom.
+  DEFPUSHBUTTON  "OK",     IDOK,     bx2, 287, bxs, bys, WS_GROUP
+  PUSHBUTTON     "Cancel", IDCANCEL, bx1, 287, bxs, bys
+  // **************** NanaZip Modification End ****************
+END
+
+
+#ifdef UNDER_CE
+
+#undef m
+#undef xc
+#undef yc
+
+#define m 4
+#define xc 152
+#define yc 160
+
+
+IDD_COMPRESS_2  DIALOG  0, 0, xs, ys  MY_MODAL_DIALOG_STYLE  MY_FONT
+CAPTION "Add to Archive"
+BEGIN
+  COMBOBOX  IDC_COMPRESS_ARCHIVE, m, m, xc - bxsDots - m, 126, MY_COMBO_WITH_EDIT
+  PUSHBUTTON  "...", IDB_COMPRESS_SET_ARCHIVE, xs - m - bxsDots, m, bxsDots, 12, WS_GROUP
+
+  COMBOBOX  IDC_COMPRESS_FORMAT,  m      , 22, 32, 80, MY_COMBO | CBS_SORT
+  COMBOBOX  IDC_COMPRESS_LEVEL,   m +  36, 22, 68, 80, MY_COMBO
+  COMBOBOX  IDC_COMPRESS_METHOD,  m + 108, 22, 44, 80, MY_COMBO
+
+  COMBOBOX  IDC_COMPRESS_DICTIONARY,    m, 40, 40, 80, MY_COMBO
+  COMBOBOX  IDC_COMPRESS_ORDER,   m +  44, 40, 32, 80, MY_COMBO
+  COMBOBOX  IDC_COMPRESS_SOLID,   m +  80, 40, 40, 80, MY_COMBO
+  COMBOBOX  IDC_COMPRESS_THREADS, m + 124, 40, 28, 80, MY_COMBO
+
+  LTEXT     "Split to &volumes, bytes:", IDT_SPLIT_TO_VOLUMES, m, 60, 32, 8
+  COMBOBOX  IDC_COMPRESS_VOLUME, m + 32, 58, 44, 73, MY_COMBO_WITH_EDIT
+  LTEXT     "Parameters:", IDT_COMPRESS_PARAMETERS, m + 80, 60, 48, 8
+  EDITTEXT  IDE_COMPRESS_PARAMETERS, m + 128, 58, 24, 13, ES_AUTOHSCROLL
+
+  COMBOBOX  IDC_COMPRESS_UPDATE_MODE, m, 76, 88, 80, MY_COMBO
+  CONTROL   "SF&X", IDX_COMPRESS_SFX, MY_CHECKBOX, m + 92, 77, 60, 10
+
+  CONTROL   "Compress shared files", IDX_COMPRESS_SHARED, MY_CHECKBOX, m, 94, xc, 10
+
+  LTEXT     "Enter &password:", IDT_PASSWORD_ENTER, m, 112, 60, 8
+  EDITTEXT  IDE_COMPRESS_PASSWORD1, m + 60, 110, 44, 13, ES_PASSWORD | ES_AUTOHSCROLL
+  CONTROL   "Show Password", IDX_PASSWORD_SHOW, MY_CHECKBOX, m + 108, 112, 44, 10
+
+  COMBOBOX  IDC_COMPRESS_ENCRYPTION_METHOD, m, 128, 48, 198, MY_COMBO
+  CONTROL   "Encrypt file &names", IDX_COMPRESS_ENCRYPT_FILE_NAMES, MY_CHECKBOX, m + 52, 130, 100, 10
+
+  OK_CANCEL
+END
+
+#endif
+
+STRINGTABLE
+BEGIN
+    IDS_PASSWORD_NOT_MATCH  "Passwords do not match"
+    IDS_PASSWORD_USE_ASCII  "Use only English letters, numbers and special characters (!, #, $, ...) for password."
+    IDS_PASSWORD_TOO_LONG   "Password is too long"
+
+    IDS_METHOD_STORE    "Store"
+    IDS_METHOD_FASTEST  "Fastest"
+    IDS_METHOD_FAST     "Fast"
+    IDS_METHOD_NORMAL   "Normal"
+    IDS_METHOD_MAXIMUM  "Maximum"
+    IDS_METHOD_ULTRA    "Ultra"
+
+    IDS_COMPRESS_UPDATE_MODE_ADD    "Add and replace files"
+    IDS_COMPRESS_UPDATE_MODE_UPDATE "Update and add files"
+    IDS_COMPRESS_UPDATE_MODE_FRESH  "Freshen existing files"
+    IDS_COMPRESS_UPDATE_MODE_SYNC   "Synchronize files"
+
+    IDS_OPEN_TYPE_ALL_FILES  "All Files"
+    IDS_COMPRESS_SET_ARCHIVE_BROWSE  "Browse"
+
+    IDS_COMPRESS_NON_SOLID  "Non-solid"
+    IDS_COMPRESS_SOLID      "Solid"
+
+    IDS_SPLIT_CONFIRM  "Specified volume size: {0} bytes.\nAre you sure you want to split archive into such volumes?"
+
+    IDS_COMPRESS_SEC "sec"
+    IDS_COMPRESS_NS "ns"
+
+    // **************** NanaZip Modification Start ****************
+    //IDS_MEM_OPERATION_BLOCKED  "The operation was blocked by 7-Zip."
+    IDS_MEM_OPERATION_BLOCKED  "The operation was blocked by NanaZip."
+    // **************** NanaZip Modification End ****************
+END
+
+
+#include "CompressOptionsDialog.rc"

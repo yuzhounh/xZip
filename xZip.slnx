@@ -1,0 +1,13 @@
+<!-- **************** NanaZip Modification Start **************** -->
+<!-- Source navigation for the three customized Win32 targets. Use
+     scripts/build-custom.ps1 to build with the pinned prebuilt runtime. -->
+<Solution>
+  <Configurations>
+    <BuildType Name="Release" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="NanaZip.UI.Classic/NanaZip.vcxproj" />
+  <Project Path="NanaZip.Universal/NanaZip.Universal.Windows.vcxproj" />
+  <Project Path="NanaZip.UI.Modern/NanaZip.ShellExtension.vcxproj" />
+</Solution>
+<!-- **************** NanaZip Modification End **************** -->

@@ -1,0 +1,18 @@
+#include "EditDialogRes.h"
+#include "../../GuiCommon.rc"
+
+#define xc 320
+#define yc 240
+
+IDD_EDIT_DLG  DIALOG  0, 0, xs, ys  MY_MODAL_RESIZE_DIALOG_STYLE  MY_FONT
+CAPTION "Edit"
+{
+  // OK_CANCEL
+  MY_BUTTON__CLOSE
+
+  // **************** NanaZip Modification Start ****************
+  CONTROL "", IDE_EDIT, "LISTBOX", WS_TABSTOP | WS_VSCROLL | WS_HSCROLL |
+      LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS | LBS_NOTIFY,
+      m, m, xc, yc - bys - m
+  // **************** NanaZip Modification End ****************
+}

@@ -1,0 +1,21 @@
+#include "SplitDialogRes.h"
+#include "../../GuiCommon.rc"
+
+#define xc 288
+// **************** NanaZip Modification Start ****************
+#define yc 64
+#define splitLabelWidth 64
+// **************** NanaZip Modification End ****************
+
+IDD_SPLIT  DIALOG  0, 0, xs, ys  MY_MODAL_RESIZE_DIALOG_STYLE  MY_FONT
+CAPTION "Split File"
+BEGIN
+  // **************** NanaZip Modification Start ****************
+  LTEXT       "&Split to:", IDT_SPLIT_PATH, m, 10, splitLabelWidth, 8
+  COMBOBOX    IDC_SPLIT_PATH, m + splitLabelWidth, 8, xc - splitLabelWidth - bxsDots - 4, 64, MY_COMBO_WITH_EDIT
+  PUSHBUTTON  "...", IDB_SPLIT_PATH, xs - m - bxsDots, 8, bxsDots, bys, WS_GROUP
+  LTEXT       "Split to &volumes,  bytes:", IDT_SPLIT_VOLUME, m, 34, splitLabelWidth, 8
+  COMBOBOX    IDC_SPLIT_VOLUME, m + splitLabelWidth, 32, 96, 52, MY_COMBO_WITH_EDIT
+  // **************** NanaZip Modification End ****************
+  OK_CANCEL
+END

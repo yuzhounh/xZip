@@ -1,0 +1,36 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PROJECT:    NanaZip
+  FILE:       NanaZip.Project.props
+  PURPOSE:    MSBuild Properties for NanaZip Common Properties
+
+  LICENSE:    The MIT License
+
+  MAINTAINER: MouriNaruto (Kenji.Mouri@outlook.com)
+-->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildThisFileDirectory)NanaZip.Project.Version.props" />
+  <PropertyGroup>
+    <NanaZipBuildPreviewRelease Condition="'$(NanaZipBuildPreviewRelease)' == ''">true</NanaZipBuildPreviewRelease>
+    <NanaZipBuildWithSanitizers Condition="'$(NanaZipBuildWithSanitizers)' == ''">false</NanaZipBuildWithSanitizers>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- **************** NanaZip Modification Start **************** -->
+    <!-- Windows stores four numeric version components. Pad only the binary version. -->
+    <MileProjectVersion>$(XZipVersion).0</MileProjectVersion>
+    <MileProjectVersion Condition="$([System.Version]::Parse('$(XZipVersion)').Build) == -1">$(XZipVersion).0.0</MileProjectVersion>
+    <MileProjectVersionTag Condition="'$(NanaZipBuildPreviewRelease)' == 'true'">Preview</MileProjectVersionTag>
+    <XZipVersionTextDefinitions>MILE_PROJECT_DOT_VERSION=$(XZipVersion);MILE_PROJECT_SIMPLE_VERSION=$(XZipVersion)</XZipVersionTextDefinitions>
+    <!-- **************** NanaZip Modification End **************** -->
+  </PropertyGroup>
+  <!-- **************** NanaZip Modification Start **************** -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>$(XZipVersionTextDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ResourceCompile>
+      <PreprocessorDefinitions>$(XZipVersionTextDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <!-- **************** NanaZip Modification End **************** -->
+</Project>
