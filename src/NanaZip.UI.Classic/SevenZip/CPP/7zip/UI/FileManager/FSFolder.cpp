@@ -35,6 +35,11 @@
 #endif
 
 #include "SysIconUtils.h"
+// **************** NanaZip Modification Start ****************
+#include "ProgressDialog2.h"
+#include "resource.h"
+#include <K7User.XZipLanguage.h>
+// **************** NanaZip Modification End ****************
 
 #if _WIN32_WINNT < 0x0501
 #ifdef _APISETFILE_
@@ -84,13 +89,12 @@ static const Byte kProps[] =
   kpidPrefix
 };
 
-HRESULT CFSFolder::Init(const FString &path /* , IFolderFolder *parentFolder */)
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+void CFSFolder::StartChangeNotification()
 {
-  // _parentFolder = parentFolder;
-  _path = path;
-
-  #ifdef _WIN32
-
+  if (_findChangeNotification.IsHandleAllocated())
+    return;
   _findChangeNotification.FindFirst(_path, false,
         FILE_NOTIFY_CHANGE_FILE_NAME
       | FILE_NOTIFY_CHANGE_DIR_NAME
@@ -104,18 +108,31 @@ HRESULT CFSFolder::Init(const FString &path /* , IFolderFolder *parentFolder */)
       */
       );
 
+}
+#endif
+// **************** NanaZip Modification End ****************
+
+HRESULT CFSFolder::Init(const FString &path /* , IFolderFolder *parentFolder */)
+{
+  // _parentFolder = parentFolder;
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  _findChangeNotification.Close();
+  #endif
+  _path = path;
+  #ifdef _WIN32
+  StartChangeNotification();
   if (!_findChangeNotification.IsHandleAllocated())
   {
-    DWORD lastError = GetLastError();
     CFindFile findFile;
-    CFileInfo fi;
-    FString path2 = _path;
-    path2 += '*'; // CHAR_ANY_MASK;
-    if (!findFile.FindFirst(path2, fi))
-      return lastError;
+    CFileInfo fileInfo;
+    FString wildcard = _path;
+    wildcard += '*';
+    if (!findFile.FindFirst(wildcard, fileInfo))
+      return GetLastError_noZero_HRESULT();
   }
-
   #endif
+  // **************** NanaZip Modification End ****************
   
   return S_OK;
 }
@@ -186,26 +203,44 @@ bool MyGetCompressedFileSizeW(CFSTR path, UInt64 &size)
 
 #endif
 
-HRESULT CFSFolder::LoadSubItems(int dirItem, const FString &relPrefix)
+// **************** NanaZip Modification Start ****************
+HRESULT CFSFolder::LoadSubItems(int dirItem, const FString &relPrefix,
+    CObjectVector<CDirItem> &files, FStringVector &folders,
+    FString &errorPath, CProgressSync *sync) const
 {
-  const unsigned startIndex = Folders.Size();
+  const unsigned startIndex = folders.Size();
   {
     CEnumerator enumerator;
-    enumerator.SetDirPrefix(_path + relPrefix);
+    const FString directory = _path + relPrefix;
+    enumerator.SetDirPrefix(directory);
+    if (sync)
+      sync->Set_FilePath(fs2us(directory));
     CDirItem fi;
     fi.FolderStat_Defined = false;
     fi.NumFolders = 0;
     fi.NumFiles = 0;
     fi.Parent = dirItem;
     
-    while (enumerator.Next(fi))
+    for (;;)
     {
+      if (sync && (files.Size() & 255) == 0)
+        RINOK(sync->CheckStop())
+      bool found;
+      if (!enumerator.Next(fi, found))
+      {
+        const HRESULT result = GetLastError_noZero_HRESULT();
+        errorPath = directory;
+        return result;
+      }
+      if (!found)
+        break;
       if (fi.IsDir())
       {
         fi.Size = 0;
         if (_flatMode)
-          Folders.Add(relPrefix + fi.Name + FCHAR_PATH_SEPARATOR);
+          folders.Add(relPrefix + fi.Name + FCHAR_PATH_SEPARATOR);
       }
+// **************** NanaZip Modification End ****************
       else
       {
         /*
@@ -245,7 +280,9 @@ HRESULT CFSFolder::LoadSubItems(int dirItem, const FString &relPrefix)
 
      #endif // UNDER_CE
 
-      /* unsigned fileIndex = */ Files.Add(fi);
+      // **************** NanaZip Modification Start ****************
+      files.Add(fi);
+      // **************** NanaZip Modification End ****************
 
       #if defined(_WIN32) && !defined(UNDER_CE)
       /*
@@ -283,21 +320,80 @@ HRESULT CFSFolder::LoadSubItems(int dirItem, const FString &relPrefix)
   if (!_flatMode)
     return S_OK;
 
-  const unsigned endIndex = Folders.Size();
+  // **************** NanaZip Modification Start ****************
+  const unsigned endIndex = folders.Size();
   for (unsigned i = startIndex; i < endIndex; i++)
-    LoadSubItems(i, Folders[i]);
+  {
+    const FString subfolder = folders[i];
+    RINOK(LoadSubItems((int)i, subfolder, files, folders, errorPath, sync))
+  }
+  // **************** NanaZip Modification End ****************
   return S_OK;
 }
 
 STDMETHODIMP CFSFolder::LoadItems()
 {
+  // **************** NanaZip Modification Start ****************
+  COM_TRY_BEGIN
+  _loadErrorPath.Empty();
   Int32 dummy;
   WasChanged(&dummy);
-  Clear();
-  RINOK(LoadSubItems(-1, FString()));
+  #ifdef _WIN32
+  StartChangeNotification();
+  #endif
+  CObjectVector<CDirItem> files;
+  FStringVector folders;
+  RINOK(LoadSubItems(-1, FString(), files, folders, _loadErrorPath, NULL))
+  Files.SwapStorage(files);
+  Folders.SwapStorage(folders);
   _commentsAreLoaded = false;
   return S_OK;
+  COM_TRY_END
+  // **************** NanaZip Modification End ****************
 }
+
+// **************** NanaZip Modification Start ****************
+class CFSFolder::CScanThread : public CProgressThreadVirt
+{
+  HRESULT ProcessVirt()
+  {
+    ScanResult = Folder.LoadSubItems(-1, FString(), Files, Folders, ErrorPath, &Sync);
+    return S_OK;
+  }
+public:
+  const CFSFolder &Folder;
+  CObjectVector<CDirItem> Files;
+  FStringVector Folders;
+  FString ErrorPath;
+  HRESULT ScanResult = E_FAIL;
+
+  explicit CScanThread(const CFSFolder &folder): Folder(folder) {}
+};
+
+STDMETHODIMP CFSFolder::LoadOnWorker(HWND window)
+{
+  COM_TRY_BEGIN
+  _loadErrorPath.Empty();
+  Int32 dummy;
+  WasChanged(&dummy);
+  #ifdef _WIN32
+  StartChangeNotification();
+  #endif
+  CScanThread scan(*this);
+  scan.WaitMode = true;
+  scan.ShowCompressionInfo = false;
+  scan.IconID = IDI_ICON;
+  RINOK(scan.Create(XZipLanguage::Text(L"正在读取目录", L"Reading folder"), window))
+  RINOK(scan.Result)
+  _loadErrorPath = scan.ErrorPath;
+  RINOK(scan.ScanResult)
+  Files.SwapStorage(scan.Files);
+  Folders.SwapStorage(scan.Folders);
+  _commentsAreLoaded = false;
+  return S_OK;
+  COM_TRY_END
+}
+// **************** NanaZip Modification End ****************
 
 static CFSTR const kDescriptionFileName = FTEXT("descript.ion");
 
@@ -932,6 +1028,9 @@ STDMETHODIMP CFSFolder::GetFolderProperty(PROPID propID, PROPVARIANT *value)
   {
     case kpidType: prop = "FSFolder"; break;
     case kpidPath: prop = fs2us(_path); break;
+    // **************** NanaZip Modification Start ****************
+    case kpidError: if (!_loadErrorPath.IsEmpty()) prop = fs2us(_loadErrorPath); break;
+    // **************** NanaZip Modification End ****************
   }
   prop.Detach(value);
   return S_OK;
@@ -944,16 +1043,18 @@ STDMETHODIMP CFSFolder::WasChanged(Int32 *wasChanged)
 
   #ifdef _WIN32
 
-  for (;;)
+  // **************** NanaZip Modification Start ****************
+  if (_findChangeNotification.IsHandleAllocated())
   {
-    if (!_findChangeNotification.IsHandleAllocated())
-      break;
-    DWORD waitResult = ::WaitForSingleObject(_findChangeNotification, 0);
-    if (waitResult != WAIT_OBJECT_0)
-      break;
-    _findChangeNotification.FindNext();
-    wasChangedMain = true;
+    const DWORD waitResult = ::WaitForSingleObject(_findChangeNotification, 0);
+    if (waitResult == WAIT_OBJECT_0 || waitResult == WAIT_FAILED)
+    {
+      wasChangedMain = true;
+      if (waitResult == WAIT_FAILED || !_findChangeNotification.FindNext())
+        _findChangeNotification.Close();
+    }
   }
+  // **************** NanaZip Modification End ****************
 
   #endif
 

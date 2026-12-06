@@ -302,6 +302,9 @@ public:
   #endif
   UInt32 NumArchiveErrors;
   bool ThereAreMessageErrors;
+  // **************** NanaZip Modification Start ****************
+  bool PreserveOverwriteTarget = false;
+  // **************** NanaZip Modification End ****************
   NExtract::NOverwriteMode::EEnum OverwriteMode;
   // **************** NanaZip Modification Start ****************
   CDecompressStat Stat;

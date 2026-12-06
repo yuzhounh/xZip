@@ -29,7 +29,9 @@ HRESULT EnumerateDirItemsAndSort(
     UStringVector &sortedPaths,
     UStringVector &sortedFullPaths,
     CDirItemsStat &st,
-    IDirItemsCallback *callback);
+    // **************** NanaZip Modification Start ****************
+    IDirItemsCallback *callback, bool requireArchive = true);
+    // **************** NanaZip Modification End ****************
 
 #ifdef _WIN32
 void ConvertToLongNames(NWildcard::CCensor &censor);

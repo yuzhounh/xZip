@@ -20,6 +20,9 @@
 #include "PropertyName.h"
 #include "RootFolder.h"
 // **************** NanaZip Modification Start ****************
+#include <unordered_map>
+#include <K7User.XZipLanguage.h>
+#include "FSFolder.h"
 #include "NativeToolbar.h"
 // **************** NanaZip Modification End ****************
 
@@ -525,48 +528,152 @@ extern DWORD g_Num_SetItemText;
 extern UInt32 g_NumMessages;
 */
 
-HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
+// **************** NanaZip Modification Start ****************
+void CPanel::ClearFileList()
 {
-  // **************** NanaZip Modification Start ****************
+  DeleteListItems();
+  _selectedStatusVector.Clear();
+  _selectionIsDefined = false;
+  _listSnapshotReady = false;
+  _listSnapshotStale = false;
   _columnSizingReady = false;
-  _columnWidthDragging = false;
-  _columnWidthWeights.clear();
-  // **************** NanaZip Modification End ****************
+}
+
+void CPanel::ReportListRefreshError(HRESULT result)
+{
+  UString path = _currentFolderPrefix;
+  if (_folder && IsFSFolder())
+  {
+    NCOM::CPropVariant scanError;
+    if (_folder->GetFolderProperty(kpidError, &scanError) == S_OK && scanError.vt == VT_BSTR)
+      path.SetFromBstr(scanError.bstrVal);
+  }
+  UString message = XZipLanguage::Text(L"无法刷新目录", L"Cannot refresh the folder");
+  if (!path.IsEmpty())
+  {
+    message.Add_LF();
+    message += path;
+  }
+  MessageBox_Error_2Lines_Message_HRESULT(message, result);
+}
+
+bool CPanel::CheckCurrentFileSnapshot()
+{
+  if (!_listSnapshotStale)
+    return true;
+  MessageBox_Error(XZipLanguage::Text(
+      L"当前列表是上次成功读取的内容。请按 F5 刷新后重新选择文件。",
+      L"The file list is out of date. Press F5 to refresh and reselect the files."));
+  return false;
+}
+
+HRESULT CPanel::LoadFileListItems()
+{
+  CMyComPtr<NFsFolder::IXZipLoadOnWorker> loader;
+  if (_folder.QueryInterface(NFsFolder::IID_IXZipLoadOnWorker, &loader) == S_OK)
+    return loader->LoadOnWorker(GetParent());
+  return _folder->LoadItems();
+}
+
+class CPanel::CListRebuildScope
+{
+  CPanel &_panel;
+  bool _finished = false;
+
+public:
+  explicit CListRebuildScope(CPanel &panel) : _panel(panel)
+  {
+    _panel._listView.SetRedraw(false);
+  }
+
+  ~CListRebuildScope()
+  {
+    if (!_finished)
+    {
+      _panel.ClearFileList();
+      _panel._listView.SetRedraw(true);
+      _panel.InvalidateList();
+    }
+  }
+
+  void Finish()
+  {
+    _panel._listView.SetRedraw(true);
+    _finished = true;
+  }
+};
+
+HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool reportError)
+{
   if (!_folder)
     return S_OK;
 
-  /*
-  g_start_tick = GetTickCount();
-  g_Num_SetItemText = 0;
-  g_NumMessages = 0;
-  */
+  if (reportError)
+  {
+    _autoRefreshFirstTick = 0;
+    _autoRefreshLastTick = 0;
+  }
 
+  CDisableTimerProcessing timerProcessing(*this);
   _dontShowMode = false;
   LoadFullPathAndShow();
-  // OutputDebugStringA("=======\n");
-  // OutputDebugStringA("s1 \n");
-  CDisableTimerProcessing timerProcessing(*this);
-  CDisableNotify disableNotify(*this);
 
+  CMyComPtr<IFolderSetFlatMode> folderSetFlatMode;
+  _folder.QueryInterface(IID_IFolderSetFlatMode, &folderSetFlatMode);
+  if (folderSetFlatMode)
+    folderSetFlatMode->SetFlatMode(BoolToInt(_flatMode));
+
+  const HRESULT loaded = LoadFileListItems();
+  if (loaded != S_OK)
+  {
+    if (IsFSFolder() && _listSnapshotReady)
+    {
+      _listSnapshotStale = true;
+      _flatMode = _listSnapshotFlatMode;
+      if (folderSetFlatMode)
+        folderSetFlatMode->SetFlatMode(BoolToInt(_flatMode));
+      Refresh_StatusBar();
+    }
+    else
+    {
+      ClearFileList();
+      InvalidateList();
+      Refresh_StatusBar();
+    }
+    if (reportError && loaded != E_ABORT)
+      ReportListRefreshError(loaded);
+    return loaded;
+  }
+
+  const HRESULT rebuilt = RebuildFileList(state);
+  if (rebuilt == S_OK)
+    _autoRefreshErrorReported = false;
+  else if (reportError)
+    ReportListRefreshError(rebuilt);
+  return rebuilt;
+}
+
+HRESULT CPanel::RebuildFileList(const CSelectedState &state)
+{
+  CDisableNotify disableNotify(*this);
+  CListRebuildScope rebuild(*this);
+  ClearFileList();
+  _columnWidthDragging = false;
+  _columnWidthWeights.clear();
+  // **************** NanaZip Modification End ****************
   int focusedPos = state.FocusedItem;
   if (focusedPos < 0)
     focusedPos = 0;
-
-  _listView.SetRedraw(false);
-  // m_RedrawEnabled = false;
 
   LVITEMW item;
   ZeroMemory(&item, sizeof(item));
 
   // DWORD tickCount0 = GetTickCount();
 
-  // _enableItemChangeNotify = false;
-  DeleteListItems();
   _enableItemChangeNotify = true;
 
   int listViewItemCount = 0;
 
-  _selectedStatusVector.Clear();
   // _realIndices.Clear();
   _startGroupSelect = 0;
 
@@ -574,20 +681,7 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
 
   // m_Files.Clear();
 
-  if (!_folder)
-  {
-    // throw 1;
-    SetToRootFolder();
-  }
-
   _headerToolBar.EnableButton(kParentFolderID, !IsRootFolder());
-
-  {
-    CMyComPtr<IFolderSetFlatMode> folderSetFlatMode;
-    _folder.QueryInterface(IID_IFolderSetFlatMode, &folderSetFlatMode);
-    if (folderSetFlatMode)
-      folderSetFlatMode->SetFlatMode(BoolToInt(_flatMode));
-  }
 
   /*
   {
@@ -598,14 +692,13 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
   }
   */
 
-  // DWORD tickCount1 = GetTickCount();
-  RINOK(_folder->LoadItems());
-  // DWORD tickCount2 = GetTickCount();
   RINOK(InitColumns());
 
   // OutputDebugString(TEXT("Start Dir\n"));
   UInt32 numItems;
-  _folder->GetNumberOfItems(&numItems);
+  // **************** NanaZip Modification Start ****************
+  RINOK(_folder->GetNumberOfItems(&numItems))
+  // **************** NanaZip Modification End ****************
 
   bool showDots = _showDots && !IsRootFolder();
 
@@ -711,8 +804,9 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
         if (!prefix)
         {
           NCOM::CPropVariant prop;
-          if (_folder->GetProperty(i, kpidPrefix, &prop) != S_OK)
-            throw 2723400;
+          // **************** NanaZip Modification Start ****************
+          RINOK(_folder->GetProperty(i, kpidPrefix, &prop))
+          // **************** NanaZip Modification End ****************
           if (prop.vt == VT_BSTR)
             relPath.SetFromBstr(prop.bstrVal);
         }
@@ -874,7 +968,11 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
 
   Print_OnNotify("after  EnsureVisible");
 
-  _listView.SetRedraw(true);
+  // **************** NanaZip Modification Start ****************
+  _listSnapshotReady = true;
+  _listSnapshotFlatMode = _flatMode;
+  rebuild.Finish();
+  // **************** NanaZip Modification End ****************
 
   Print_OnNotify("after  SetRedraw");
 
@@ -930,8 +1028,12 @@ void CPanel::GetSelectedItemsIndices(CRecordVector<UInt32> &indices) const
   }
   HeapSort(&indices.Front(), indices.Size());
   */
-  const bool *v = &_selectedStatusVector.Front();
+  // **************** NanaZip Modification Start ****************
   unsigned size = _selectedStatusVector.Size();
+  if (size == 0)
+    return;
+  const bool *v = &_selectedStatusVector.Front();
+  // **************** NanaZip Modification End ****************
   for (unsigned i = 0; i < size; i++)
     if (v[i])
       indices.Add(i);
@@ -1367,16 +1469,189 @@ void CPanel::ShowColumnsContextMenu(int x, int y)
 
 void CPanel::OnReload()
 {
-  HRESULT res = RefreshListCtrl_SaveFocused();
-  if (res != S_OK)
-    MessageBox_Error_HRESULT(res);
+  // **************** NanaZip Modification Start ****************
+  RefreshListCtrl_SaveFocused();
+  // **************** NanaZip Modification End ****************
 }
+
+// **************** NanaZip Modification Start ****************
+namespace
+{
+const int kLargeFileListThreshold = 4096;
+const ULONGLONG kAutoRefreshQuietTime = 750;
+const ULONGLONG kAutoRefreshMaxDelay = 2800;
+
+struct CFsListEntry
+{
+  std::wstring Name;
+  UInt32 Attributes;
+};
+
+bool CaptureFileListEntries(IFolderFolder &folder, IFolderGetItemName &names,
+    std::vector<CFsListEntry> &entries)
+{
+  UInt32 count;
+  if (folder.GetNumberOfItems(&count) != S_OK)
+    return false;
+  entries.reserve(count);
+  for (UInt32 index = 0; index < count; ++index)
+  {
+    const wchar_t *name = NULL;
+    unsigned length = 0;
+    if (names.GetItemName(index, &name, &length) != S_OK)
+      return false;
+    NCOM::CPropVariant attributes;
+    if (!name || length == 0 ||
+        folder.GetProperty(index, kpidAttrib, &attributes) != S_OK || attributes.vt != VT_UI4)
+      return false;
+    entries.push_back({ std::wstring(name, length), attributes.ulVal });
+  }
+  return true;
+}
+}
+
+HRESULT CPanel::RefreshLargeFileList(const CSelectedState &state)
+{
+  CDisableTimerProcessing timerProcessing(*this);
+  std::vector<CFsListEntry> previous;
+  if (!CaptureFileListEntries(*_folder, *_folderGetItemName, previous) ||
+      previous.size() != _selectedStatusVector.Size())
+    return RefreshListCtrl(state, false);
+
+  const HRESULT loaded = LoadFileListItems();
+  if (loaded != S_OK)
+  {
+    _listSnapshotStale = true;
+    Refresh_StatusBar();
+    return loaded;
+  }
+
+  {
+    CDisableNotify disableNotify(*this);
+    CListRebuildScope update(*this);
+    const auto reconcile = [&]() -> bool
+    {
+      std::vector<CFsListEntry> current;
+      if (!CaptureFileListEntries(*_folder, *_folderGetItemName, current))
+        return false;
+
+      std::unordered_map<std::wstring, UInt32> indices;
+      indices.reserve(current.size());
+      for (UInt32 i = 0; i < current.size(); ++i)
+        if (!indices.emplace(current[i].Name, i).second)
+          return false;
+
+      CBoolVector selected;
+      selected.ClearAndReserve((unsigned)current.size());
+      for (size_t i = 0; i < current.size(); ++i)
+        selected.Add(false);
+      bool membershipChanged = false;
+      bool sortNeeded = _sortID != kpidName && _sortID != kpidExtension;
+
+      for (int row = _listView.GetItemCount() - 1; row >= 0; --row)
+      {
+        LPARAM itemIndex;
+        if (!_listView.GetItemParam(row, itemIndex))
+          return false;
+        if (itemIndex == kParentIndex)
+          continue;
+        if (itemIndex < 0 || (size_t)itemIndex >= previous.size())
+          return false;
+
+        const auto &oldItem = previous[(size_t)itemIndex];
+        const auto found = indices.find(oldItem.Name);
+        if (found == indices.end())
+        {
+          if (!_listView.DeleteItem(row))
+            return false;
+          membershipChanged = true;
+          continue;
+        }
+
+        const UInt32 index = found->second;
+        const auto &item = current[index];
+        selected[index] = _selectedStatusVector[(unsigned)itemIndex];
+        indices.erase(found);
+        const bool attributesChanged = item.Attributes != oldItem.Attributes;
+        if ((UInt32)itemIndex != index || attributesChanged)
+        {
+          LVITEMW rowItem = {};
+          rowItem.mask = LVIF_PARAM;
+          rowItem.iItem = row;
+          rowItem.lParam = index;
+          if (attributesChanged)
+          {
+            rowItem.mask |= LVIF_IMAGE;
+            rowItem.iImage = _extToIconMap.GetIconIndex(item.Attributes, item.Name.c_str());
+            if (rowItem.iImage < 0)
+              rowItem.iImage = 0;
+            sortNeeded = true;
+          }
+          if (!_listView.SetItem(&rowItem))
+            return false;
+        }
+      }
+
+      for (const auto &entry : indices)
+      {
+        const UInt32 index = entry.second;
+        const auto &item = current[index];
+        LVITEMW rowItem = {};
+        rowItem.mask = LVIF_TEXT | LVIF_PARAM | LVIF_IMAGE;
+        rowItem.iItem = _listView.GetItemCount();
+        rowItem.lParam = index;
+        rowItem.pszText = LPSTR_TEXTCALLBACKW;
+        rowItem.iImage = _extToIconMap.GetIconIndex(item.Attributes, item.Name.c_str());
+        if (rowItem.iImage < 0)
+          rowItem.iImage = 0;
+        if (_listView.InsertItem(&rowItem) < 0)
+          return false;
+        membershipChanged = true;
+        sortNeeded = true;
+      }
+
+      _selectedStatusVector.SwapStorage(selected);
+      if (sortNeeded)
+      {
+        SetSortRawStatus();
+        if (!_listView.SortItems(CompareItems, (LPARAM)this))
+          return false;
+      }
+      const int count = _listView.GetItemCount();
+      if (_listView.GetFocusedItem() < 0 && state.FocusedItem >= 0 && count > 0)
+        _listView.SetItemState(MyMin(state.FocusedItem, count - 1), LVIS_FOCUSED, LVIS_FOCUSED);
+
+      disableNotify.Restore();
+      update.Finish();
+      _listSnapshotStale = false;
+      if (membershipChanged)
+      {
+        _columnWidthWeights.clear();
+        AutoFitLastColumn();
+      }
+      InvalidateList();
+      Refresh_StatusBar();
+      return true;
+    };
+
+    if (reconcile())
+      return S_OK;
+  }
+  return RebuildFileList(state);
+}
+// **************** NanaZip Modification End ****************
 
 void CPanel::OnTimer()
 {
-  if (!_processTimer)
+  // **************** NanaZip Modification Start ****************
+  if (!_processTimer || !_folder)
     return;
   if (!AutoRefresh_Mode)
+  {
+    _autoRefreshFirstTick = 0;
+    return;
+  }
+  if (_columnWidthDragging || ListView_GetEditControl((HWND)_listView))
     return;
   CMyComPtr<IFolderWasChanged> folderWasChanged;
   if (_folder.QueryInterface(IID_IFolderWasChanged, &folderWasChanged) != S_OK)
@@ -1384,7 +1659,35 @@ void CPanel::OnTimer()
   Int32 wasChanged;
   if (folderWasChanged->WasChanged(&wasChanged) != S_OK)
     return;
-  if (wasChanged == 0)
+  const ULONGLONG now = GetTickCount64();
+  if (wasChanged != 0)
+  {
+    if (_autoRefreshFirstTick == 0)
+      _autoRefreshFirstTick = now;
+    _autoRefreshLastTick = now;
+  }
+  if (_autoRefreshFirstTick == 0)
     return;
-  OnReload();
+
+  const bool largeFsFolder = IsFSFolder() && _listView.GetItemCount() >= kLargeFileListThreshold;
+  if (largeFsFolder && now - _autoRefreshLastTick < kAutoRefreshQuietTime &&
+      now - _autoRefreshFirstTick < kAutoRefreshMaxDelay)
+    return;
+  _autoRefreshFirstTick = 0;
+
+  CSelectedState state;
+  SaveSelectedState(state);
+  const bool incremental = largeFsFolder && _listSnapshotReady && !_flatMode &&
+      !_listSnapshotFlatMode && !_showRealFileIcons && _folderGetItemName;
+  const HRESULT result = incremental ? RefreshLargeFileList(state) : RefreshListCtrl(state, false);
+  if (result == S_OK)
+    _autoRefreshErrorReported = false;
+  else if (result != E_ABORT && !_autoRefreshErrorReported)
+  {
+    _autoRefreshErrorReported = true;
+    _autoRefreshFirstTick = _autoRefreshLastTick = now;
+    CDisableTimerProcessing timerProcessing(*this);
+    ReportListRefreshError(result);
+  }
+  // **************** NanaZip Modification End ****************
 }

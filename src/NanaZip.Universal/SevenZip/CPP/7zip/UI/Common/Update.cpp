@@ -32,6 +32,11 @@
 #include "SetProperties.h"
 #include "TempFiles.h"
 #include "UpdateCallback.h"
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+#include <K7User.XZipFileCommit.h>
+#endif
+// **************** NanaZip Modification End ****************
 
 static const char * const kUpdateIsNotSupoorted =
   "update operations are not supported for this archive";
@@ -1119,6 +1124,17 @@ struct C_CopyFileProgress_to_IUpdateCallbackUI2 Z7_final:
     {}
 };
 
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+static DWORD CALLBACK XZipArchiveCopyProgress(LARGE_INTEGER total, LARGE_INTEGER completed,
+    LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID context)
+{
+  return ((C_CopyFileProgress_to_IUpdateCallbackUI2 *)context)->CopyFileProgress(
+      (UInt64)total.QuadPart, (UInt64)completed.QuadPart);
+}
+#endif
+// **************** NanaZip Modification End ****************
+
 
 HRESULT UpdateArchive(
     CCodecs *codecs,
@@ -1633,13 +1649,6 @@ HRESULT UpdateArchive(
       const FString &tempPath = ap.GetTempPath();
       
       // DWORD attrib = 0;
-      if (thereIsInArchive)
-      {
-        // attrib = NFind::GetFileAttrib(us2fs(arcPath));
-        if (!DeleteFileAlways(us2fs(arcPath)))
-          return errorInfo.SetFromLastError("cannot delete the file", us2fs(arcPath));
-      }
-
       UInt64 totalArcSize = 0;
       {
         NFind::CFileInfo fi;
@@ -1650,14 +1659,26 @@ HRESULT UpdateArchive(
           totalArcSize, BoolToInt(thereIsInArchive)))
 
       C_CopyFileProgress_to_IUpdateCallbackUI2 prox(callback);
-      // if we update archive, we have removed original archive.
-      // So if we break archive moving, we will have only temporary archive.
-      // We can disable breaking here:
-      // prox.Disable_Break = thereIsInArchive;
-
-      if (!MyMoveFile_with_Progress(tempPath, us2fs(arcPath), &prox))
+      // **************** NanaZip Modification Start ****************
+      HRESULT publishResult;
+      #ifdef _WIN32
+      if (thereIsInArchive)
+        publishResult = XZipFileCommit::ReplaceFrom(tempPath, us2fs(arcPath), XZipArchiveCopyProgress, &prox);
+      else
+      #endif
       {
-        errorInfo.SystemError = ::GetLastError();
+        #ifndef _WIN32
+        if (thereIsInArchive && !DeleteFileAlways(us2fs(arcPath)))
+          return errorInfo.SetFromLastError("cannot delete the file", us2fs(arcPath));
+        #endif
+        publishResult = MyMoveFile_with_Progress(tempPath, us2fs(arcPath), &prox)
+            ? S_OK : GetLastError_noZero_HRESULT();
+      }
+      if (publishResult != S_OK)
+      {
+        errorInfo.SystemError = HRESULT_FACILITY(publishResult) == FACILITY_WIN32
+            ? HRESULT_CODE(publishResult) : ERROR_GEN_FAILURE;
+        // **************** NanaZip Modification End ****************
         errorInfo.Message = "cannot move the file";
         if (errorInfo.SystemError == ERROR_INVALID_PARAMETER)
         {

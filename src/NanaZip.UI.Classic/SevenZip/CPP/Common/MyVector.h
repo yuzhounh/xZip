@@ -63,6 +63,21 @@ public:
   
   unsigned Size() const { return _size; }
   bool IsEmpty() const { return _size == 0; }
+
+  // **************** NanaZip Modification Start ****************
+  void SwapStorage(CRecordVector &other) noexcept
+  {
+    T *items = _items;
+    const unsigned size = _size;
+    const unsigned capacity = _capacity;
+    _items = other._items;
+    _size = other._size;
+    _capacity = other._capacity;
+    other._items = items;
+    other._size = size;
+    other._capacity = capacity;
+  }
+  // **************** NanaZip Modification End ****************
   
   void ConstructReserve(unsigned size)
   {
@@ -456,6 +471,9 @@ class CObjectVector
 public:
   unsigned Size() const { return _v.Size(); }
   bool IsEmpty() const { return _v.IsEmpty(); }
+  // **************** NanaZip Modification Start ****************
+  void SwapStorage(CObjectVector &other) noexcept { _v.SwapStorage(other._v); }
+  // **************** NanaZip Modification End ****************
   void ReserveDown() { _v.ReserveDown(); }
   // void Reserve(unsigned newCapacity) { _v.Reserve(newCapacity); }
   void ClearAndReserve(unsigned newCapacity) { Clear(); _v.ClearAndReserve(newCapacity); }

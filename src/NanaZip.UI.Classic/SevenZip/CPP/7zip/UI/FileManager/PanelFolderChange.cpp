@@ -39,7 +39,12 @@ using namespace NFind;
 
 void CPanel::ReleaseFolder()
 {
-  DeleteListItems();
+  // **************** NanaZip Modification Start ****************
+  ClearFileList();
+  _autoRefreshFirstTick = 0;
+  _autoRefreshLastTick = 0;
+  _autoRefreshErrorReported = false;
+  // **************** NanaZip Modification End ****************
 
   _folder.Release();
 

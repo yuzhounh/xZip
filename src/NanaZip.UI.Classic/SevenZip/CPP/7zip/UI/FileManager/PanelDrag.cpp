@@ -316,6 +316,10 @@ static bool CopyNamesToHGlobal(NMemory::CGlobal &hgDrop, const UStringVector &na
 
 void CPanel::OnDrag(LPNMLISTVIEW /* nmListView */)
 {
+  // **************** NanaZip Modification Start ****************
+  if (!CheckCurrentFileSnapshot())
+    return;
+  // **************** NanaZip Modification End ****************
   if (!DoesItSupportOperations())
     return;
 

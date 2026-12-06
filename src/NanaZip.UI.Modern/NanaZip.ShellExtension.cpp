@@ -51,22 +51,46 @@ namespace NanaZip::ShellExtension
 {
     // **************** NanaZip Modification Start ****************
     namespace CommandID = xZip::ShellMenu::CommandID;
-    static std::vector<std::wstring> ReadSelection(IShellItemArray* selection)
+    struct ShellSelection
     {
-        std::vector<std::wstring> paths;
-        if (!selection) return paths;
+        std::vector<std::wstring> Paths;
+        std::map<std::wstring, DWORD, xZip::ShellMenu::CaseInsensitiveWStringCompare> Attributes;
+
+        DWORD Attribute(const std::wstring& path) const
+        {
+            const auto found = Attributes.find(path);
+            return found == Attributes.end() ? INVALID_FILE_ATTRIBUTES : found->second;
+        }
+
+        xZip::ShellMenu::SelectionClassification Classify() const
+        {
+            return xZip::ShellMenu::ClassifySelection(Paths,
+                [this](const std::wstring& path) { return Attribute(path); });
+        }
+    };
+
+    static ShellSelection ReadSelection(IShellItemArray* selection)
+    {
+        ShellSelection result;
+        if (!selection) return result;
         DWORD count = 0;
-        if (FAILED(selection->GetCount(&count))) return paths;
+        if (FAILED(selection->GetCount(&count))) return result;
+        result.Paths.reserve(count);
         for (DWORD i = 0; i < count; ++i)
         {
             winrt::com_ptr<IShellItem> item;
-            if (FAILED(selection->GetItemAt(i, item.put()))) return {};
+            if (FAILED(selection->GetItemAt(i, item.put()))) continue;
             LPWSTR path = nullptr;
-            if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};
-            paths.emplace_back(path);
+            if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) continue;
+            result.Paths.emplace_back(path);
             CoTaskMemFree(path);
+            SFGAOF attributes = 0;
+            if (SUCCEEDED(item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes)))
+                result.Attributes.emplace(result.Paths.back(),
+                    (attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM)
+                        ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL);
         }
-        return paths;
+        return result;
     }
     static std::wstring ParentFolder(const std::wstring& path)
     {
@@ -80,12 +104,18 @@ namespace NanaZip::ShellExtension
         if (!name.empty() && name.back() != L':') return name;
         return XZipLanguage::UseChineseNow() ? L"归档" : L"Archive";
     }
-    static std::wstring CompressionName(const std::vector<std::wstring>& paths)
+    static std::wstring CompressionName(const std::vector<std::wstring>& paths, const ShellSelection& selection)
     {
         UStringVector names;
         for (const auto& path : paths) names.Add(path.c_str());
         NWindows::NFile::NFind::CFileInfo info;
-        const auto name = CreateArchiveName(names, paths.size() == 1 && info.Find(us2fs(names.Front())) ? &info : nullptr);
+        if (paths.size() == 1)
+        {
+            info.Attrib = selection.Attribute(paths.front());
+            info.Name = us2fs(::PathFindFileNameW(paths.front().c_str()));
+        }
+        const auto name = CreateArchiveName(names,
+            paths.size() == 1 && info.Attrib != INVALID_FILE_ATTRIBUTES ? &info : nullptr);
         return std::wstring(name.Ptr(), name.Len());
     }
     // **************** NanaZip Modification End ****************
@@ -181,8 +211,20 @@ namespace NanaZip::ShellExtension
             if (m_IsSeparator) return E_NOTIMPL;
             try
             {
-                const auto classified = xZip::ShellMenu::ClassifySelection(ReadSelection(selection));
-                const auto& paths = classified.allPaths;
+                const auto selected = ReadSelection(selection);
+                if (m_CommandID == CommandID::ExtractEach)
+                {
+                    if (selected.Paths.empty()) return E_INVALIDARG;
+                    UStringVector archives;
+                    for (const auto& path : selected.Paths) archives.Add(path.c_str());
+                    return ExtractArchives(archives, ParentFolder(selected.Paths.front()).c_str(),
+                        false, false, m_WriteZone, false, false, true);
+                }
+                const auto classified = selected.Classify();
+                const bool compression = m_CommandID == CommandID::CompressEach ||
+                    m_CommandID == CommandID::Compress || m_CommandID == CommandID::CompressToZip ||
+                    m_CommandID == CommandID::CompressTo7z || m_CommandID == CommandID::CompressToZipEmail;
+                const auto& paths = compression ? selected.Paths : classified.allPaths;
                 if (paths.empty()) return E_INVALIDARG;
                 const auto base = ParentFolder(paths.front());
                 UStringVector names;
@@ -194,8 +236,7 @@ namespace NanaZip::ShellExtension
                     return result == 0 ? S_OK : HRESULT_FROM_WIN32(result);
                 }
                 if (m_CommandID == CommandID::Extract || m_CommandID == CommandID::ExtractHere ||
-                    m_CommandID == CommandID::ExtractTo || m_CommandID == CommandID::ExtractEach ||
-                    m_CommandID == CommandID::ExtractOnlyArchives)
+                    m_CommandID == CommandID::ExtractTo || m_CommandID == CommandID::ExtractOnlyArchives)
                 {
                     if (classified.primaryArchivePaths.empty()) return E_INVALIDARG;
                     UStringVector archives;
@@ -206,7 +247,7 @@ namespace NanaZip::ShellExtension
                             xZip::ShellMenu::GetArchiveBaseSubfolder(PathFindFileNameW(classified.primaryArchivePaths.front().c_str())) + L"\\" : ParentName(base) + L"\\";
                     return ExtractArchives(archives, folder.c_str(),
                         m_CommandID == CommandID::Extract || m_CommandID == CommandID::ExtractOnlyArchives,
-                        false, m_WriteZone, false, false, m_CommandID == CommandID::ExtractEach);
+                        false, m_WriteZone, false, false);
                 }
                 if (m_CommandID == CommandID::CompressEach)
                     return BatchCompressFiles(base.c_str(), names);
@@ -214,7 +255,7 @@ namespace NanaZip::ShellExtension
                 const bool dialog = m_CommandID == CommandID::Compress;
                 const bool email = m_CommandID == CommandID::CompressToZipEmail;
                 if (!dialog && !email && !is7z && m_CommandID != CommandID::CompressToZip) return E_INVALIDARG;
-                const auto name = CompressionName(paths) + (dialog ? L"" : (is7z ? L".7z" : L".zip"));
+                const auto name = CompressionName(paths, selected) + (dialog ? L"" : (is7z ? L".7z" : L".zip"));
                 return CompressFiles(base.c_str(), name.c_str(), is7z ? L"7z" : L"zip", dialog,
                     names, email, dialog, false);
             }
@@ -264,7 +305,8 @@ namespace NanaZip::ShellExtension
         void Initialize(IShellItemArray* selection)
         {
             if (m_Initialized || !selection) return;
-            const auto classified = xZip::ShellMenu::ClassifySelection(ReadSelection(selection));
+            const auto selected = ReadSelection(selection);
+            const auto classified = selected.Classify();
             if (classified.allPaths.empty()) return;
             CContextMenuInfo info;
             info.Load();
@@ -272,7 +314,7 @@ namespace NanaZip::ShellExtension
             const auto singleFolder = classified.primaryArchivePaths.empty() ? L"" :
                 xZip::ShellMenu::GetArchiveBaseSubfolder(PathFindFileNameW(classified.primaryArchivePaths.front().c_str())) + L"\\";
             const auto items = xZip::ShellMenu::BuildMenuPlan(classified.situation, singleFolder,
-                ParentName(base), info.Flags, CompressionName(classified.allPaths), XZipLanguage::UseChineseNow());
+                ParentName(base), info.Flags, CompressionName(classified.allPaths, selected), XZipLanguage::UseChineseNow());
             for (const auto& item : items)
                 m_SubCommands.push_back(winrt::make<ExplorerCommandBase>(item.title, item.commandId, info.ElimDup, info.WriteZone));
             m_Initialized = true;

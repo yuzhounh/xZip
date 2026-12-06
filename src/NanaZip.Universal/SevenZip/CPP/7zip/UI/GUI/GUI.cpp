@@ -34,9 +34,6 @@
 #include "UpdateGUI.h"
 
 #include "ExtractRes.h"
-// **************** NanaZip Modification Start ****************
-#include "../../../../../../NanaZip.UI.Modern/xZip.ShellMenu.h"
-// **************** NanaZip Modification End ****************
 
 using namespace NWindows;
 
@@ -326,6 +323,25 @@ static int Main2()
     }
     #endif
 
+    // **************** NanaZip Modification Start ****************
+    #ifndef Z7_SFX
+    if (batchExtractEach)
+    {
+      const HRESULT result = ExtractBatchGUI(codecs, formatIndices, excludedFormats, options.arcCensor,
+          options.Censor.Pairs.Front().Head, eo, hb_ptr, *ecs, messageWasDisplayed);
+      if (result == S_OK)
+        return NExitCode::kSuccess;
+      if (result == S_FALSE)
+        return NExitCode::kWarning;
+      if (result == E_ABORT)
+        return NExitCode::kUserBreak;
+      if (!messageWasDisplayed)
+        throw CSystemException(result);
+      return result == E_OUTOFMEMORY ? NExitCode::kMemoryError : NExitCode::kFatalError;
+    }
+    #endif
+    // **************** NanaZip Modification End ****************
+
     {
       CDirItemsStat st;
       HRESULT hresultMain = EnumerateDirItemsAndSort(
@@ -349,38 +365,6 @@ static int Main2()
 
     ecs->MultiArcMode = (ArchivePathsSorted.Size() > 1);
 
-    // **************** NanaZip Modification Start ****************
-    if (batchExtractEach)
-    {
-      std::vector<std::wstring> paths;
-      FOR_VECTOR (i, ArchivePathsFullSorted) paths.emplace_back(ArchivePathsFullSorted[i].Ptr());
-      const auto classified = xZip::ShellMenu::ClassifySelection(paths);
-      std::wstring parent = eo.OutputDir.Ptr();
-      if (parent.empty()) parent = L".\\";
-      if (parent.back() != L'\\' && parent.back() != L'/') parent += L'\\';
-      if (!classified.primaryArchivePaths.empty() && !NFile::NDir::CreateComplexDir(us2fs(parent.c_str())))
-        throw CSystemException(GetLastError_noZero_HRESULT());
-      const auto folders = xZip::ShellMenu::ComputeSeparateFolderNames(parent, classified.primaryArchivePaths);
-      eo.SmartExtract.Val = false; eo.SmartExtract.Def = true;
-      eo.ElimDup.Val = false; eo.ElimDup.Def = true;
-      eo.OutDirMode = NExtractOutDirMode::k_Direct;
-      const ULONGLONG deadline = CProgressDialog::BatchProgressDeadline();
-      for (size_t i = 0; i < folders.size(); ++i)
-      {
-        std::wstring destination;
-        try { destination = xZip::ShellMenu::AllocateDirectory(parent, folders[i]); }
-        catch (const std::system_error& error) { throw CSystemException(HRESULT_FROM_WIN32(error.code().value())); }
-        eo.OutputDir = destination.c_str();
-        UStringVector one, full;
-        one.Add(classified.primaryArchivePaths[i].c_str()); full = one;
-        const HRESULT result = ExtractGUI(codecs, formatIndices, excludedFormats, one, full,
-            options.Censor.Pairs.Front().Head, eo, hb_ptr, false, messageWasDisplayed, ecs, NULL, deadline);
-        if (result != S_OK) throw CSystemException(result);
-        if (!ecs->IsOK()) return NExitCode::kFatalError;
-      }
-      return 0;
-    }
-    // **************** NanaZip Modification End ****************
     HRESULT result = ExtractGUI(
           // EXTERNAL_CODECS_VARS_L
           codecs,
@@ -441,6 +425,10 @@ static int Main2()
         messageWasDisplayed,
         &callback, NULL, batchCompressEach);
 
+    // **************** NanaZip Modification Start ****************
+    if (batchCompressEach && result == S_FALSE)
+      return NExitCode::kWarning;
+    // **************** NanaZip Modification End ****************
     if (result != S_OK)
     {
       if (result != E_ABORT && messageWasDisplayed)

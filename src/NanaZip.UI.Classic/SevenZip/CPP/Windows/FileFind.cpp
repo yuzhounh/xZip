@@ -831,8 +831,10 @@ bool CFindChangeNotification::Close() throw()
 {
   if (!IsHandleAllocated())
     return true;
-  if (!::FindCloseChangeNotification(_handle))
+  // **************** NanaZip Modification Start ****************
+  if (!::FindCloseChangeNotification(_handle) && ::GetLastError() != ERROR_INVALID_HANDLE)
     return false;
+  // **************** NanaZip Modification End ****************
   _handle = INVALID_HANDLE_VALUE;
   return true;
 }

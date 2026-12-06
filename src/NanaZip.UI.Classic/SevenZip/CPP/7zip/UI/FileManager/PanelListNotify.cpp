@@ -951,6 +951,10 @@ void CPanel::Refresh_StatusBar()
     statusText += sizeText;
   }
   ResizeStatusBarParts();
+  // **************** NanaZip Modification Start ****************
+  if (_listSnapshotStale)
+    statusText = UString(chinese ? L"列表已过期 · " : L"List out of date · ") + statusText;
+  // **************** NanaZip Modification End ****************
   _statusBar.SetText(0, statusText, SBT_NOBORDERS);
 }
 // **************** NanaZip Modification End ****************

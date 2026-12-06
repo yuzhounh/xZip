@@ -22,6 +22,9 @@
 #include "../../../Windows/FileFind.h"
 #include "../../../Windows/FileName.h"
 #include "../../../Windows/Handle.h"
+// **************** NanaZip Modification Start ****************
+#include "../../../Windows/PropVariant.h"
+// **************** NanaZip Modification End ****************
 #include "../../../Windows/PropVariantConv.h"
 #include "../../../Windows/Synchronization.h"
 
@@ -147,6 +150,12 @@ struct CTempFileInfo
   NWindows::NFile::NFind::CFileInfo FileInfo;
   bool NeedDelete;
 
+  // **************** NanaZip Modification Start ****************
+  UInt64 TargetArchiveSession = 0;
+  BY_HANDLE_FILE_INFORMATION TargetArchiveInfo = {};
+  NWindows::NCOM::CPropVariant TargetProperties[3];
+  // **************** NanaZip Modification End ****************
+
   CTempFileInfo(): FileIndex((UInt32)(Int32)-1), NeedDelete(false) {}
   void DeleteDirAndFile() const
   {
@@ -174,6 +183,7 @@ struct CFolderLink: public CTempFileInfo
 
   UString VirtualPath; // without tail slash
   // **************** NanaZip Modification Start ****************
+  UInt64 Session = 0;
   // Backported from 24.09.
   CByteBuffer ZoneBuf; // ZoneBuf for virtaul stream (IsVirtual)
   // **************** NanaZip Modification End ****************
@@ -438,6 +448,21 @@ public:
   CBoolVector _selectedStatusVector;
 
   CSelectedState _selectedState;
+  // **************** NanaZip Modification Start ****************
+  bool _listSnapshotReady = false;
+  bool _listSnapshotStale = false;
+  bool _listSnapshotFlatMode = false;
+  ULONGLONG _autoRefreshFirstTick = 0;
+  ULONGLONG _autoRefreshLastTick = 0;
+  bool _autoRefreshErrorReported = false;
+  void ClearFileList();
+  void ReportListRefreshError(HRESULT result);
+  HRESULT LoadFileListItems();
+  bool CheckCurrentFileSnapshot();
+  HRESULT RebuildFileList(const CSelectedState &state);
+  HRESULT RefreshLargeFileList(const CSelectedState &state);
+  class CListRebuildScope;
+  // **************** NanaZip Modification End ****************
   bool _thereAreDeletedItems;
   bool _markDeletedItems;
 
@@ -495,6 +520,12 @@ public:
   UString _currentFolderPrefix;
 
   CObjectVector<CFolderLink> _parentFolders;
+  // **************** NanaZip Modification Start ****************
+  UInt64 _archiveSession = 0;
+  void CaptureArchiveWriteBackTarget(CTempFileInfo &info) const;
+  bool ResolveArchiveWriteBackTarget(const CTempFileInfo &info,
+      UInt64 session, UInt32 &index) const;
+  // **************** NanaZip Modification End ****************
   NWindows::NDLL::CLibrary _library;
 
   CMyComPtr<IFolderFolder> _folder;
@@ -513,7 +544,9 @@ public:
 
   void GetSelectedNames(UStringVector &selectedNames);
   void SaveSelectedState(CSelectedState &s);
-  HRESULT RefreshListCtrl(const CSelectedState &s);
+  // **************** NanaZip Modification Start ****************
+  HRESULT RefreshListCtrl(const CSelectedState &s, bool reportError = true);
+  // **************** NanaZip Modification End ****************
   HRESULT RefreshListCtrl_SaveFocused();
 
   bool GetItem_BoolProp(UInt32 itemIndex, PROPID propID) const;
@@ -858,7 +891,9 @@ public:
       bool editMode, bool useEditor, const wchar_t *type = NULL);
 
   HRESULT OnOpenItemChanged(UInt32 index, const wchar_t *fullFilePath, bool usePassword, const UString &password);
-  LRESULT OnOpenItemChanged(LPARAM lParam);
+  // **************** NanaZip Modification Start ****************
+  LRESULT OnOpenItemChanged(LPARAM lParam, bool checkOnly);
+  // **************** NanaZip Modification End ****************
 
   bool IsVirus_Message(const UString &name);
   void OpenItem(int index, bool tryInternal, bool tryExternal, const wchar_t *type = NULL);

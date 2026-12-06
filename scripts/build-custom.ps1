@@ -2,6 +2,7 @@ param(
     [switch]$GenerateAssets,
     [switch]$Install,
     [string]$RuntimeDirectory,
+    [string]$ValidationDirectory,
     [ValidateSet("Local", "None")]
     # **************** NanaZip Modification Start ****************
     [string]$ShellIdentityMode = "None"
@@ -12,6 +13,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
+. (Join-Path $PSScriptRoot 'runtime-validation.ps1')
+if ($ValidationDirectory -and ($Install -or $ShellIdentityMode -ne 'None')) {
+    throw 'Validation builds use the existing traditional menu and are not installed.'
+}
 
 # Discover Visual Studio installation via vswhere, with existing fallback.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -43,7 +48,9 @@ if (-not $iscc) {
     $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
     if ($cmd) { $iscc = $cmd.Source }
 }
-if (-not $iscc) { throw 'Inno Setup compiler (ISCC.exe) is required but was not found.' }
+if (-not $iscc -and -not $ValidationDirectory) {
+    throw 'Inno Setup compiler (ISCC.exe) is required but was not found.'
+}
 
 # Read Version from NanaZip.Project.Version.props
 [xml]$versionProps = Get-Content -LiteralPath 'src\NanaZip.Project\NanaZip.Project.Version.props'
@@ -68,26 +75,7 @@ $resolvedRuntimeDir = (Resolve-Path -LiteralPath $RuntimeDirectory).Path
 
 Write-Host "Using runtime directory: $resolvedRuntimeDir" -ForegroundColor Cyan
 
-$requiredRuntimeFiles = @(
-    'K7Base.dll',
-    'K7User.dll',
-    'NanaZip.Codecs.dll',
-    'NanaZip.Core.Console.sfx',
-    'NanaZip.Core.dll',
-    'NanaZip.Core.Windows.sfx',
-    'NanaZip.Universal.Console.exe',
-    'NanaZip.ZS.Codecs.dll'
-)
-
-$missingRuntime = @()
-foreach ($file in $requiredRuntimeFiles) {
-    if (-not (Test-Path (Join-Path $resolvedRuntimeDir $file))) {
-        $missingRuntime += $file
-    }
-}
-if ($missingRuntime.Count -gt 0) {
-    throw "Required runtime files missing from $resolvedRuntimeDir : $($missingRuntime -join ', ')"
-}
+Assert-XZipRuntime -Directory $resolvedRuntimeDir -ExpectedVersion $versionProps.Project.PropertyGroup.NanaZipUpstreamVersion
 
 # Signing requirements are checked before any compilation or output creation.
 if ($ShellIdentityMode -eq "Local") {
@@ -115,7 +103,7 @@ if (-not $signingCertificate) { throw "Existing code-signing certificate missing
 
 # Unique new stage under dist/Builds (space-based directory names)
 $stageName = "Build $(Get-Date -Format 'yyyyMMdd HHmmss') $([guid]::NewGuid().ToString('N'))"
-$buildRoot = Join-Path $projectRoot 'dist\Builds'
+$buildRoot = if ($ValidationDirectory) { $ValidationDirectory } else { Join-Path $projectRoot 'dist\Builds' }
 $stageDir = Join-Path $buildRoot $stageName
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
@@ -214,6 +202,10 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE-XZIP.txt') -Destination 
 
 # Copy primary executable NanaZip.exe as xZip.exe
 Copy-Item -LiteralPath $mainExe -Destination (Join-Path $distDir 'xZip.exe') -Force
+if ($ValidationDirectory) {
+    Write-Host ('Validation app: ' + (Resolve-Path -LiteralPath $distDir).Path) -ForegroundColor Green
+    return
+}
 
 # External images are not runtime inputs. The three identity images are packed below.
 

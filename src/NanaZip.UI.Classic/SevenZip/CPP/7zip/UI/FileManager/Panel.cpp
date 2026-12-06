@@ -381,7 +381,9 @@ LRESULT CPanel::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
       _listView.SetFocus();
       return 0;
     case kOpenItemChanged:
-      return OnOpenItemChanged(lParam);
+      // **************** NanaZip Modification Start ****************
+      return OnOpenItemChanged(lParam, wParam != 0);
+      // **************** NanaZip Modification End ****************
     case kRefresh_StatusBar:
       if (_processStatusBar)
         Refresh_StatusBar();

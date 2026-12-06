@@ -780,7 +780,9 @@ STDMETHODIMP CExtractCallbackImp::AskWrite(
     }
     else
     {
-      if (NFind::DoesFileExist_Raw(destPathSys))
+      // **************** NanaZip Modification Start ****************
+      if (!PreserveOverwriteTarget && NFind::DoesFileExist_Raw(destPathSys))
+      // **************** NanaZip Modification End ****************
       if (!NDir::DeleteFileAlways(destPathSys))
       if (GetLastError() != ERROR_FILE_NOT_FOUND)
       {

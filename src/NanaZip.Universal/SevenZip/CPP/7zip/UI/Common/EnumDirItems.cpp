@@ -1472,7 +1472,9 @@ HRESULT EnumerateDirItemsAndSort(
     UStringVector &sortedPaths,
     UStringVector &sortedFullPaths,
     CDirItemsStat &st,
-    IDirItemsCallback *callback)
+    // **************** NanaZip Modification Start ****************
+    IDirItemsCallback *callback, bool requireArchive)
+    // **************** NanaZip Modification End ****************
 {
   FStringVector paths;
   
@@ -1493,10 +1495,15 @@ HRESULT EnumerateDirItemsAndSort(
     }
   }
   
-  if (paths.Size() == 0)
+  if (paths.IsEmpty())
   {
-    // return S_OK;
-    throw CMessagePathException(kCannotFindArchive);
+    // **************** NanaZip Modification Start ****************
+    if (requireArchive)
+      throw CMessagePathException(kCannotFindArchive);
+    sortedPaths.Clear();
+    sortedFullPaths.Clear();
+    return S_OK;
+    // **************** NanaZip Modification End ****************
   }
   
   UStringVector fullPaths;

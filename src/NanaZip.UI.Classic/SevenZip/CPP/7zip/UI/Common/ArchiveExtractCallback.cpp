@@ -22,6 +22,12 @@
 #include "../../../Windows/FileDir.h"
 #include "../../../Windows/FileFind.h"
 #include "../../../Windows/FileName.h"
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+#include "../../../Windows/FileIO.h"
+#include <K7User.XZipFileCommit.h>
+#endif
+// **************** NanaZip Modification End ****************
 #include "../../../Windows/PropVariant.h"
 #include "../../../Windows/PropVariantConv.h"
 
@@ -1295,7 +1301,9 @@ void CArchiveExtractCallback::CreateFolders()
   (needExit = true) means that we must exit GetStream() even for S_OK result.
 */
 
-HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool &needExit)
+// **************** NanaZip Modification Start ****************
+HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool &needExit, bool stageOverwrite)
+// **************** NanaZip Modification End ****************
 {
   needExit = true; // it was set already before
 
@@ -1386,6 +1394,13 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
       else // fileInfo is not Dir
       {
         if (NFind::DoesFileExist_Raw(fullProcessedPath))
+// **************** NanaZip Modification Start ****************
+          #ifdef _WIN32
+          if (stageOverwrite)
+            _overwriteTarget = fullProcessedPath;
+          else
+          #endif
+// **************** NanaZip Modification End ****************
           if (!DeleteFileAlways(fullProcessedPath))
             if (GetLastError() != ERROR_FILE_NOT_FOUND) // check it in linux
             {
@@ -1491,7 +1506,16 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   }
   else if (!_isSplit)
   {
-    RINOK(CheckExistFile(fullProcessedPath, needExit));
+// **************** NanaZip Modification Start ****************
+    bool stageOverwrite = !isAnti;
+    #ifdef SUPPORT_LINKS
+    stageOverwrite = stageOverwrite && _link.LinkPath.IsEmpty();
+    #endif
+    #ifdef SUPPORT_ALT_STREAMS
+    stageOverwrite = stageOverwrite && !_item.IsAltStream;
+    #endif
+    RINOK(CheckExistFile(fullProcessedPath, needExit, stageOverwrite))
+// **************** NanaZip Modification End ****************
     if (needExit)
       return S_OK;
     needExit = true;
@@ -1584,6 +1608,16 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   _outFileStreamSpec = new COutFileStream;
   CMyComPtr<ISequentialOutStream> outFileStream_Loc(_outFileStreamSpec);
 
+// **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  if (!_overwriteTarget.IsEmpty())
+  {
+    RINOK(XZipFileCommit::ReserveSiblingFile(_overwriteStage, _overwriteTarget))
+    fullProcessedPath = _overwriteStage.GetPath();
+    _diskFilePath = fullProcessedPath;
+  }
+  #endif
+// **************** NanaZip Modification End ****************
   if (!_outFileStreamSpec->Open(fullProcessedPath, _isSplit ? OPEN_ALWAYS: CREATE_ALWAYS))
   {
     // if (::GetLastError() != ERROR_FILE_EXISTS || !isSplit)
@@ -1681,6 +1715,11 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   } // if not reprase
 
   _outFileStream = outFileStream_Loc;
+// **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  _overwriteStageOpened = !_overwriteTarget.IsEmpty();
+  #endif
+// **************** NanaZip Modification End ****************
 
   needExit = false;
   return S_OK;
@@ -1722,6 +1761,14 @@ STDMETHODIMP CArchiveExtractCallback::GetStream(UInt32 index, ISequentialOutStre
   #endif
 
   _outFileStream.Release();
+// **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  if (!_overwriteStage.Remove())
+    return XZipFileCommit::LastErrorResult();
+  _overwriteTarget.Empty();
+  _overwriteStageOpened = false;
+  #endif
+// **************** NanaZip Modification End ****************
   _bufPtrSeqOutStream.Release();
 
   _encrypted = false;
@@ -2920,6 +2967,27 @@ STDMETHODIMP CArchiveExtractCallback::SetOperationResult(Int32 opRes)
   if (_needSetAttrib)
     SetAttrib();
 
+// **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  if (_overwriteStageOpened)
+  {
+    _overwriteStageOpened = false;
+    if (opRes == NArchive::NExtract::NOperationResult::kOK)
+    {
+      const HRESULT result = XZipFileCommit::Publish(_overwriteStage.GetPath(), _overwriteTarget, true);
+      if (result != S_OK)
+      {
+        RINOK(SendMessageError("Cannot replace existing output file", _overwriteTarget))
+        return result;
+      }
+      _overwriteStage.DisableDeleting();
+      _diskFilePath = _overwriteTarget;
+    }
+    else
+      _overwriteStage.Remove();
+  }
+  #endif
+// **************** NanaZip Modification End ****************
   RINOK(_extractCallback2->SetOperationResult(opRes, BoolToInt(_encrypted)));
 
   return S_OK;
@@ -3196,6 +3264,14 @@ HRESULT CArchiveExtractCallback::CloseArc()
 {
   // we call CloseReparseAndFile() here because we can have non-closed file in some cases?
   HRESULT res = CloseReparseAndFile();
+// **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  if (!_overwriteStage.Remove() && res == S_OK)
+    res = XZipFileCommit::LastErrorResult();
+  _overwriteStageOpened = false;
+  _overwriteTarget.Empty();
+  #endif
+// **************** NanaZip Modification End ****************
 #ifdef SUPPORT_LINKS
   {
     const HRESULT res2 = SetPostLinks();

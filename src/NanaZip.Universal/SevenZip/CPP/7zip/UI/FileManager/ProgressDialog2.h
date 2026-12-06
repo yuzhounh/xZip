@@ -42,6 +42,11 @@ public:
   UInt64 _curFiles;
   UInt64 _inSize;
   UInt64 _outSize;
+  // **************** NanaZip Modification Start ****************
+  UInt64 _batchArchivesTotal = 0;
+  UInt64 _batchArchivesCompleted = 0;
+  void SetBatchArchiveProgress(UInt64 completed, UInt64 total);
+  // **************** NanaZip Modification End ****************
   
   UString _titleFileName;
   UString _status;

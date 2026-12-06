@@ -181,6 +181,22 @@ public:
   
 
 
+// **************** NanaZip Modification Start ****************
+struct CBatchExtractAttempt
+{
+  UStringVector Errors;
+  bool PasswordRejected = false;
+  bool SkipRequested = false;
+};
+
+inline bool IsBatchExtractResourceError(HRESULT result)
+{
+  return result == E_OUTOFMEMORY
+      || result == HRESULT_FROM_WIN32(ERROR_DISK_FULL)
+      || result == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL);
+}
+// **************** NanaZip Modification End ****************
+
 class CExtractCallbackImp Z7_final:
   public IFolderArchiveExtractCallback,
   /* IExtractCallbackUI:
@@ -281,6 +297,10 @@ private:
 
 public:
   CProgressDialog *ProgressDialog;
+  // **************** NanaZip Modification Start ****************
+  CBatchExtractAttempt *BatchAttempt = NULL;
+  void ReportExtractError(Int32 opRes, Int32 encrypted, const wchar_t *name);
+  // **************** NanaZip Modification End ****************
 
 #ifndef Z7_SFX
   CVirtFileSystem *VirtFileSystemSpec;

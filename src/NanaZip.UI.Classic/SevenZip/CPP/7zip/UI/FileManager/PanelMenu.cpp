@@ -38,6 +38,10 @@ static const UINT kSystemStartMenuID = kMenuCmdID_Plugin_Start + 400;
 
 void CPanel::InvokeSystemCommand(const char *command)
 {
+  // **************** NanaZip Modification Start ****************
+  if (!CheckCurrentFileSnapshot())
+    return;
+  // **************** NanaZip Modification End ****************
   NCOM::CComInitializer comInitializer;
   if (!IsFsOrPureDrivesFolder())
     return;
@@ -995,6 +999,10 @@ bool CPanel::IsThereReadOnlyFolder() const
 
 bool CPanel::CheckBeforeUpdate(UINT resourceID)
 {
+  // **************** NanaZip Modification Start ****************
+  if (!CheckCurrentFileSnapshot())
+    return false;
+  // **************** NanaZip Modification End ****************
   if (!_folderOperations)
   {
     MessageBox_Error_UnsupportOperation();
@@ -1206,6 +1214,10 @@ bool CPanel::OnContextMenu(HANDLE windowHandle, int xPos, int yPos)
 
   if (windowHandle != _listView)
     return false;
+  // **************** NanaZip Modification Start ****************
+  if (!CheckCurrentFileSnapshot())
+    return true;
+  // **************** NanaZip Modification End ****************
   /*
   POINT point;
   point.x = xPos;

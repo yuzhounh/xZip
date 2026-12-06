@@ -11,6 +11,9 @@
 #include "../../Archive/IArchive.h"
 
 #include "IFolder.h"
+// **************** NanaZip Modification Start ****************
+class CProgressSync;
+// **************** NanaZip Modification End ****************
 #include "TextPairs.h"
 
 namespace NFsFolder {
@@ -78,6 +81,15 @@ struct CFsFolderStat
   HRESULT Enumerate();
 };
 
+// **************** NanaZip Modification Start ****************
+inline constexpr GUID IID_IXZipLoadOnWorker =
+    {0x701dbe84, 0x3745, 0x49c1, {0xbb, 0xd9, 0xa2, 0x4e, 0xfc, 0x78, 0x94, 0x57}};
+struct IXZipLoadOnWorker : public IUnknown
+{
+  STDMETHOD(LoadOnWorker)(HWND window) PURE;
+};
+// **************** NanaZip Modification End ****************
+
 class CFSFolder:
   public IFolderFolder,
   public IArchiveGetRawProps,
@@ -86,6 +98,9 @@ class CFSFolder:
   public IFolderGetItemName,
   #endif
   public IFolderWasChanged,
+  // **************** NanaZip Modification Start ****************
+  public IXZipLoadOnWorker,
+  // **************** NanaZip Modification End ****************
   public IFolderOperations,
   // public IFolderOperationsDeleteToRecycleBin,
   public IFolderCalcItemFullSize,
@@ -103,6 +118,9 @@ public:
     MY_QUERYINTERFACE_ENTRY(IFolderGetItemName)
     #endif
     MY_QUERYINTERFACE_ENTRY(IFolderWasChanged)
+    // **************** NanaZip Modification Start ****************
+    MY_QUERYINTERFACE_ENTRY(IXZipLoadOnWorker)
+    // **************** NanaZip Modification End ****************
     // MY_QUERYINTERFACE_ENTRY(IFolderOperationsDeleteToRecycleBin)
     MY_QUERYINTERFACE_ENTRY(IFolderOperations)
     MY_QUERYINTERFACE_ENTRY(IFolderCalcItemFullSize)
@@ -124,6 +142,9 @@ public:
   INTERFACE_IFolderGetItemName(;)
   #endif
   STDMETHOD(WasChanged)(Int32 *wasChanged);
+  // **************** NanaZip Modification Start ****************
+  STDMETHOD(LoadOnWorker)(HWND window);
+  // **************** NanaZip Modification End ****************
   STDMETHOD(Clone)(IFolderFolder **resultFolder);
   STDMETHOD(CalcItemFullSize)(UInt32 index, IProgress *progress);
 
@@ -148,6 +169,9 @@ private:
 
   #ifdef _WIN32
   NWindows::NFile::NFind::CFindChangeNotification _findChangeNotification;
+  // **************** NanaZip Modification Start ****************
+  void StartChangeNotification();
+  // **************** NanaZip Modification End ****************
   #endif
 
   HRESULT GetItemsFullSize(const UInt32 *indices, UInt32 numItems, CFsFolderStat &stat);
@@ -158,7 +182,13 @@ private:
 
   bool LoadComments();
   bool SaveComments();
-  HRESULT LoadSubItems(int dirItem, const FString &path);
+  // **************** NanaZip Modification Start ****************
+  FString _loadErrorPath;
+  class CScanThread;
+  HRESULT LoadSubItems(int dirItem, const FString &path,
+      CObjectVector<CDirItem> &files, FStringVector &folders,
+      FString &errorPath, ::CProgressSync *sync) const;
+  // **************** NanaZip Modification End ****************
   
   #ifdef FS_SHOW_LINKS_INFO
   bool ReadFileInfo(CDirItem &di);

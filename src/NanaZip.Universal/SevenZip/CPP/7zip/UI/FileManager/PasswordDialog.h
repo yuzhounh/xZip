@@ -19,6 +19,9 @@ class CPasswordDialog: public NWindows::NControl::CModalDialog
   void ReadControls();
 public:
   UString Password;
+  // **************** NanaZip Modification Start ****************
+  UString BatchArchiveName;
+  // **************** NanaZip Modification End ****************
   bool ShowPassword;
   
   CPasswordDialog(): ShowPassword(false) {}

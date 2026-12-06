@@ -115,8 +115,10 @@ class CTempFile  MY_UNCOPYABLE
 {
   bool _mustBeDeleted;
   FString _path;
-  void DisableDeleting() { _mustBeDeleted = false; }
 public:
+  // **************** NanaZip Modification Start ****************
+  void DisableDeleting() { _mustBeDeleted = false; }
+  // **************** NanaZip Modification End ****************
   CTempFile(): _mustBeDeleted(false) {}
   ~CTempFile() { Remove(); }
   const FString &GetPath() const Z7_lifetimebound { return _path; }

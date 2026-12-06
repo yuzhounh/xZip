@@ -287,20 +287,45 @@ namespace xZip::ShellMenu
         size_t ordinaryCount = 0;
     };
 
-    inline SelectionClassification ClassifySelection(const std::vector<std::wstring>& paths)
+    using ArchiveGroups = std::map<std::wstring, std::wstring, CaseInsensitiveWStringCompare>;
+
+    inline void AddArchiveToGroup(ArchiveGroups& groups, const std::wstring& path)
+    {
+        bool isPrimary = false;
+        auto entry = groups.try_emplace(GetLogicalArchiveKey(path, &isPrimary), path);
+        if (!entry.second && isPrimary)
+            entry.first->second = path;
+    }
+
+    // Archive enumeration already checks path attributes. Group its results by name.
+    inline std::vector<std::wstring> PrimaryArchivePaths(const std::vector<std::wstring>& files)
+    {
+        ArchiveGroups groups;
+        for (const auto& path : files)
+            if (IsValidArchiveFileName(::PathFindFileNameW(path.c_str())))
+                AddArchiveToGroup(groups, path);
+
+        std::vector<std::wstring> primaryPaths;
+        primaryPaths.reserve(groups.size());
+        for (const auto& group : groups)
+            primaryPaths.push_back(group.second);
+        return primaryPaths;
+    }
+
+    inline SelectionClassification ClassifySelection(const std::vector<std::wstring>& paths,
+        const std::function<DWORD(const std::wstring&)>& readAttributes = {})
     {
         SelectionClassification res;
         if (paths.empty())
             return res;
 
-        std::set<std::wstring, CaseInsensitiveWStringCompare> uniqueLogicalArchives;
-        std::map<std::wstring, std::wstring, CaseInsensitiveWStringCompare> logicalToPrimaryPath;
+        ArchiveGroups logicalToPrimaryPath;
 
         for (const std::wstring& path : paths)
         {
-            DWORD attr = ::GetFileAttributesW(path.c_str());
+            const DWORD attr = readAttributes ? readAttributes(path) : ::GetFileAttributesW(path.c_str());
             if (attr == INVALID_FILE_ATTRIBUTES)
-                return SelectionClassification();
+                continue;
 
             res.allPaths.push_back(path);
             if (attr & FILE_ATTRIBUTE_DIRECTORY)
@@ -314,19 +339,7 @@ namespace xZip::ShellMenu
                 if (IsValidArchiveFileName(fileName))
                 {
                     res.archivePaths.push_back(path);
-                    bool isPrimary = false;
-                    std::wstring logicalKey = GetLogicalArchiveKey(path, &isPrimary);
-                    uniqueLogicalArchives.insert(logicalKey);
-
-                    auto it = logicalToPrimaryPath.find(logicalKey);
-                    if (it == logicalToPrimaryPath.end())
-                    {
-                        logicalToPrimaryPath[logicalKey] = path;
-                    }
-                    else if (isPrimary)
-                    {
-                        it->second = path;
-                    }
+                    AddArchiveToGroup(logicalToPrimaryPath, path);
                 }
                 else
                 {
@@ -336,7 +349,7 @@ namespace xZip::ShellMenu
             }
         }
 
-        res.logicalArchiveCount = uniqueLogicalArchives.size();
+        res.logicalArchiveCount = logicalToPrimaryPath.size();
         for (const auto& kv : logicalToPrimaryPath)
             res.primaryArchivePaths.push_back(kv.second);
 
@@ -384,7 +397,6 @@ namespace xZip::ShellMenu
         if (!base.empty() && base.back() != L'\\' && base.back() != L'/')
             base += L'\\';
 
-        std::vector<std::wstring> fileNames;
         std::vector<std::wstring> baseNames;
         std::vector<std::wstring> extensions;
         std::map<std::wstring, int, CaseInsensitiveWStringCompare> baseNameCounts;
@@ -395,13 +407,13 @@ namespace xZip::ShellMenu
             std::wstring bname = GetArchiveBaseSubfolder(fname);
             std::wstring ext = GetArchiveExtension(fname);
 
-            fileNames.push_back(fname);
             baseNames.push_back(bname);
             extensions.push_back(ext);
             baseNameCounts[bname]++;
         }
 
         std::set<std::wstring, CaseInsensitiveWStringCompare> occupiedNames;
+        std::map<std::wstring, size_t, CaseInsensitiveWStringCompare> nextSuffix;
 
         for (size_t i = 0; i < archivePaths.size(); ++i)
         {
@@ -424,7 +436,6 @@ namespace xZip::ShellMenu
                 candidate = bname;
             }
 
-            std::wstring chosen = candidate;
             auto isOccupied = [&](const std::wstring& name) -> bool {
                 if (occupiedNames.count(name) > 0)
                     return true;
@@ -432,20 +443,14 @@ namespace xZip::ShellMenu
                 return pathExistsFn(full);
             };
 
-            if (isOccupied(chosen))
-            {
-                int suffix = 2;
-                while (true)
-                {
-                    std::wstring testName = candidate + L" (" + std::to_wstring(suffix) + L")";
-                    if (!isOccupied(testName))
-                    {
-                        chosen = testName;
-                        break;
-                    }
-                    suffix++;
-                }
-            }
+            size_t& suffix = nextSuffix.try_emplace(candidate, 1).first->second;
+            std::wstring chosen;
+            do {
+                chosen = candidate;
+                if (suffix > 1)
+                    chosen += L" (" + std::to_wstring(suffix) + L")";
+                ++suffix;
+            } while (isOccupied(chosen));
 
             occupiedNames.insert(chosen);
             result.push_back(chosen + L'\\');

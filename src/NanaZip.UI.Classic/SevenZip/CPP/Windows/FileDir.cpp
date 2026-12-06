@@ -22,6 +22,12 @@
 #include "FileDir.h"
 #include "FileFind.h"
 #include "FileName.h"
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+#include "FileIO.h"
+#include <K7User.XZipFileCommit.h>
+#endif
+// **************** NanaZip Modification End ****************
 
 #ifndef _UNICODE
 extern bool g_IsNT;
@@ -831,6 +837,19 @@ bool CTempFile::Remove()
 
 bool CTempFile::MoveTo(CFSTR name, bool deleteDestBefore)
 {
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  if (deleteDestBefore)
+  {
+    DisableDeleting();
+    const HRESULT result = XZipFileCommit::ReplaceFrom(_path, name);
+    if (result == S_OK)
+      return true;
+    ::SetLastError(HRESULT_FACILITY(result) == FACILITY_WIN32 ? HRESULT_CODE(result) : ERROR_GEN_FAILURE);
+    return false;
+  }
+  #endif
+  // **************** NanaZip Modification End ****************
   // DWORD attrib = 0;
   if (deleteDestBefore)
   {

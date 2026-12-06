@@ -25,7 +25,7 @@ xZip builds on [NanaZip](https://github.com/M2Team/NanaZip) and [7-Zip](https://
   <img src="Documents/xZip-File-Manager.png" width="800" alt="xZip main window showing the menus, toolbar, and sample file list">
 </p>
 
-Version 0.5 groups active source and resources under [src](src/README.md) and removes unused upstream build files. The Windows interface and archive workflows retain their existing behavior.
+Version 0.6 improves split-volume checks, protects existing data during overwrites and edits, and improves batch operations and large-folder refresh. See the [0.6 release notes](https://github.com/yuzhounh/xZip/releases/tag/v0.6).
 
 ## Features
 

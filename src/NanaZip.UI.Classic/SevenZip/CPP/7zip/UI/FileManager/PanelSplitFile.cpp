@@ -3,6 +3,12 @@
 #include "StdAfx.h"
 #include <K7User.XZipLanguage.h>
 
+// **************** NanaZip Modification Start ****************
+#include <cstring>
+#include "../../../../C/CpuArch.h"
+#include "../../../Common/StringToInt.h"
+// **************** NanaZip Modification End ****************
+
 #include "../../../Common/IntToString.h"
 
 #include "../../../Windows/ErrorMsg.h"
@@ -91,6 +97,96 @@ public:
 
 // **************** NanaZip Modification Start ****************
 static const UInt32 kBufSize = (1 << 20);
+static const wchar_t kSplitInfoSuffix[] = L".xzip-split";
+static const wchar_t kSplitPartialSuffix[] = L".partial";
+static const unsigned kMaxSplitPartialAttempt = 999;
+// Eight signature/version bytes followed by the volume count and byte count in little endian.
+static const Byte kSplitInfoSignature[] = { 'x', 'Z', 'i', 'p', 'S', 'P', 'L', 2 };
+static const unsigned kSplitInfoSize = sizeof(kSplitInfoSignature) + 2 * sizeof(UInt64);
+
+struct CSplitInfo
+{
+  UInt64 NumVolumes;
+  UInt64 TotalSize;
+  bool Complete;
+};
+
+static HRESULT ReadSplitInfo(const FString &path, CSplitInfo &info)
+{
+  NIO::CInFile file;
+  if (!file.Open(path))
+  {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND)
+      return S_FALSE;
+    return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
+  }
+
+  alignas(UInt64) Byte data[kSplitInfoSize + 2];
+  UInt32 readSize;
+  if (!file.Read(data, sizeof(data), readSize))
+    return GetLastError_noZero_HRESULT();
+  if (readSize < kSplitInfoSize ||
+      std::memcmp(data, kSplitInfoSignature, sizeof(kSplitInfoSignature) - 1) != 0)
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+
+  const Byte version = data[sizeof(kSplitInfoSignature) - 1];
+  if (version == 1 && readSize == kSplitInfoSize)
+    info.Complete = true;
+  else if (version == 2 && readSize == kSplitInfoSize)
+    info.Complete = false;
+  else if (version == 2 && readSize == kSplitInfoSize + 1 && data[kSplitInfoSize] == 1)
+    info.Complete = true;
+  else
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+
+  info.NumVolumes = GetUi64(data + sizeof(kSplitInfoSignature));
+  info.TotalSize = GetUi64(data + sizeof(kSplitInfoSignature) + sizeof(UInt64));
+  if (info.NumVolumes < 2 || info.TotalSize < info.NumVolumes)
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+  return S_OK;
+}
+
+static HRESULT WriteSplitInfo(NIO::COutFile &file, UInt64 numVolumes, UInt64 totalSize)
+{
+  alignas(UInt64) Byte data[kSplitInfoSize];
+  std::memcpy(data, kSplitInfoSignature, sizeof(kSplitInfoSignature));
+  SetUi64(data + sizeof(kSplitInfoSignature), numVolumes);
+  SetUi64(data + sizeof(kSplitInfoSignature) + sizeof(UInt64), totalSize);
+  return file.WriteFull(data, sizeof(data)) ? S_OK : GetLastError_noZero_HRESULT();
+}
+
+static HRESULT FindExistingSplitPart(const FString &basePath, FString &conflict)
+{
+  const UString fullPath = fs2us(basePath);
+  const unsigned leafOffset = (unsigned)(fullPath.ReverseFind_PathSepar() + 1);
+  UString prefix = fullPath.Ptr(leafOffset);
+  prefix += L'.';
+  const FString directory = us2fs(fullPath.Left(leafOffset));
+  NFind::CEnumerator enumerator;
+  enumerator.SetDirPrefix(directory);
+  for (;;)
+  {
+    NFind::CFileInfo part;
+    bool found;
+    if (!enumerator.Next(part, found))
+      return GetLastError_noZero_HRESULT();
+    if (!found)
+      return S_OK;
+
+    const UString name = fs2us(part.Name);
+    if (!name.IsPrefixedBy_NoCase(prefix) || name.Len() - prefix.Len() < 2)
+      continue;
+    const wchar_t *suffix = name.Ptr(prefix.Len());
+    while (*suffix >= L'0' && *suffix <= L'9')
+      ++suffix;
+    if (*suffix == 0)
+    {
+      conflict = directory + part.Name;
+      return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    }
+  }
+}
 
 HRESULT CThreadSplit::ProcessVirt()
 {
@@ -100,6 +196,11 @@ HRESULT CThreadSplit::ProcessVirt()
   UInt64 length;
   if (!inFile.GetLength(length))
     return GetLastError_noZero_HRESULT();
+  if (GetNumberOfVolumes(length, VolumeSizes) != NumVolumes)
+  {
+    AddErrorPath(FilePath);
+    return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+  }
 
   CMyBuffer buffer;
   if (!buffer.Allocate(kBufSize))
@@ -112,6 +213,42 @@ HRESULT CThreadSplit::ProcessVirt()
   UInt64 lastUpdate = 0;
   UInt64 numFiles = 0;
   unsigned volIndex = 0;
+
+  // Own the record before publishing any volume. Only this writer can complete it.
+  FString conflictPath;
+  const HRESULT preflight = FindExistingSplitPart(VolBasePath, conflictPath);
+  if (preflight != S_OK)
+  {
+    AddErrorPath(conflictPath.IsEmpty() ? VolBasePath : conflictPath);
+    return preflight;
+  }
+  RINOK(Sync.CheckStop());
+  const FString infoPath = VolBasePath + us2fs(kSplitInfoSuffix);
+  NIO::COutFile infoFile;
+  if (!infoFile.Open(infoPath, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL))
+  {
+    const HRESULT result = GetLastError_noZero_HRESULT();
+    AddErrorPath(infoPath);
+    return result;
+  }
+  struct CSplitRecordGuard
+  {
+    NIO::COutFile &File;
+    const FString &Path;
+    const UInt64 &Published;
+    ~CSplitRecordGuard()
+    {
+      if (File.Close() && Published == 0)
+        DeleteFileAlways(Path);
+    }
+  } record = { infoFile, infoPath, numFiles };
+  const HRESULT initialRecord = WriteSplitInfo(infoFile, NumVolumes, length);
+  if (initialRecord != S_OK || !::FlushFileBuffers(infoFile.GetHandle()))
+  {
+    const HRESULT result = initialRecord != S_OK ? initialRecord : GetLastError_noZero_HRESULT();
+    AddErrorPath(infoPath);
+    return result;
+  }
 
   while (pos < length)
   {
@@ -139,10 +276,10 @@ HRESULT CThreadSplit::ProcessVirt()
         suffix.Add_UInt32(attempt);
         partialPath += us2fs(suffix);
       }
-      partialPath += FTEXT(".partial");
+      partialPath += us2fs(kSplitPartialSuffix);
       if (out.Create(partialPath, false)) break;
       const DWORD error = GetLastError();
-      if ((error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) || attempt == 999)
+      if ((error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) || attempt == kMaxSplitPartialAttempt)
       {
         AddErrorPath(partialPath);
         return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
@@ -188,6 +325,7 @@ HRESULT CThreadSplit::ProcessVirt()
 
     if (!out.Close())
       return GetLastError_noZero_HRESULT();
+    RINOK(Sync.CheckStop());
     if (!MyMoveFile(partialPath, finalPath))
     {
       const HRESULT result = GetLastError_noZero_HRESULT();
@@ -199,6 +337,13 @@ HRESULT CThreadSplit::ProcessVirt()
     RINOK(Sync.Set_NumBytesCur(pos));
     lastUpdate = pos;
     if (volIndex + 1 < VolumeSizes.Size()) ++volIndex;
+  }
+  const Byte complete = 1;
+  if (!infoFile.WriteFull(&complete, 1) || !::FlushFileBuffers(infoFile.GetHandle()) || !infoFile.Close())
+  {
+    const HRESULT result = GetLastError_noZero_HRESULT();
+    AddErrorPath(infoPath);
+    return result;
   }
   return S_OK;
 }
@@ -395,6 +540,13 @@ HRESULT CThreadCombine::ProcessVirt()
       }
       if (processedSize == 0)
         break;
+      // **************** NanaZip Modification Start ****************
+      if (processedSize > TotalSize - pos)
+      {
+        AddErrorPath(nextName);
+        return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+      }
+      // **************** NanaZip Modification End ****************
       UInt32 needSize = processedSize;
       if (!outFile.Write(buffer, needSize, processedSize))
       {
@@ -411,6 +563,8 @@ HRESULT CThreadCombine::ProcessVirt()
     }
   }
   // **************** NanaZip Modification Start ****************
+  if (pos != TotalSize)
+    return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
   if (!outFile.Close()) return HRESULT_FROM_WIN32(GetLastError());
   RINOK(sync.CheckStop());
   // Same-directory rename never replaces a destination created during the run.
@@ -482,6 +636,31 @@ static UString CombinePartName(const UString &base, UInt64 number, unsigned numD
     digits.InsertAtFront(L'0');
   return base + digits;
 }
+
+static bool IsUnfinishedCombinePart(const UString &name, const UString &base,
+    unsigned numDigits, UInt64 finishedVolumes, UInt64 expectedVolumes)
+{
+  if (!name.IsPrefixedBy_NoCase(base))
+    return false;
+
+  const wchar_t *end;
+  const UInt64 number = ConvertStringToUInt64(name.Ptr(base.Len()), &end);
+  if (number <= finishedVolumes || number > expectedVolumes)
+    return false;
+
+  const UString volumeName = CombinePartName(base, number, numDigits);
+  if (volumeName.Len() != (unsigned)(end - name.Ptr()) || !name.IsPrefixedBy_NoCase(volumeName))
+    return false;
+
+  if (StringsAreEqualNoCase(end, kSplitPartialSuffix))
+    return true;
+  if (*end != L'.' || end[1] < L'1' || end[1] > L'9')
+    return false;
+
+  // A second attempt can leave name.003.1.partial beside name.003.partial.
+  const UInt64 attempt = ConvertStringToUInt64(end + 1, &end);
+  return attempt >= 1 && attempt <= kMaxSplitPartialAttempt && StringsAreEqualNoCase(end, kSplitPartialSuffix);
+}
 // **************** NanaZip Modification End ****************
 
 void CApp::Combine()
@@ -498,6 +677,7 @@ void CApp::Combine()
   // **************** NanaZip Modification Start ****************
   const bool autoDetect = indices.IsEmpty();
   UString srcPath = srcPanel.GetFsPath();
+  UString base;
   if (!autoDetect)
     srcPath += srcPanel.GetItemPrefix(indices[0]);
   CObjectVector<CCombinePart> selectedParts;
@@ -509,24 +689,32 @@ void CApp::Combine()
       srcPanel.MessageBox_Error_LangID(IDS_COMBINE_SELECT_ONE_FILE);
       return;
     }
+    const UString name = srcPanel.GetItemName(index);
+    const unsigned infoSuffixLen = ARRAY_SIZE(kSplitInfoSuffix) - 1;
+    UString selectedBase;
     CCombinePart part;
-    if (!part.Parse(srcPanel.GetItemName(index)))
+    if (name.Len() > infoSuffixLen && StringsAreEqualNoCase(name.RightPtr(infoSuffixLen), kSplitInfoSuffix))
+      selectedBase = name.Left(name.Len() - infoSuffixLen + 1); // Keep the dot before the part number.
+    else if (part.Parse(name))
     {
-      srcPanel.MessageBox_Error(MyFormatNew(IDS_COMBINE_INVALID_PART, srcPanel.GetItemName(index)));
+      selectedBase = part.Base;
+      selectedParts.Add(part);
+    }
+    else
+    {
+      srcPanel.MessageBox_Error(MyFormatNew(IDS_COMBINE_INVALID_PART, name));
       return;
     }
     if (!srcPath.IsEqualTo_NoCase(srcPanel.GetFsPath() + srcPanel.GetItemPrefix(index)) ||
-        (!selectedParts.IsEmpty() && !part.Base.IsEqualTo_NoCase(selectedParts[0].Base)))
+        (!base.IsEmpty() && !selectedBase.IsEqualTo_NoCase(base)))
     {
       srcPanel.MessageBox_Error_LangID(IDS_COMBINE_MIXED_PARTS);
       return;
     }
-    selectedParts.Add(part);
+    if (base.IsEmpty())
+      base = selectedBase;
   }
   selectedParts.Sort();
-  UString base;
-  if (!autoDetect)
-    base = selectedParts[0].Base;
   // **************** NanaZip Modification End ****************
   UString path = srcPath;
   unsigned destPanelIndex = (NumPanels <= 1) ? srcPanelIndex : (1 - srcPanelIndex);
@@ -541,6 +729,7 @@ void CApp::Combine()
   // **************** NanaZip Modification Start ****************
   // Scan the whole group instead of silently stopping at the first gap.
   CObjectVector<CCombinePart> parts;
+  UStringVector partialNames;
   NFind::CEnumerator enumerator;
   enumerator.SetDirPrefix(us2fs(srcPath));
   for (;;)
@@ -556,8 +745,16 @@ void CApp::Combine()
     }
     if (!found)
       break;
+    const UString name = fs2us(fileInfo.Name);
+    const unsigned partialSuffixLen = ARRAY_SIZE(kSplitPartialSuffix) - 1;
+    if (!fileInfo.IsDir() && name.Len() > partialSuffixLen &&
+        StringsAreEqualNoCase(name.RightPtr(partialSuffixLen), kSplitPartialSuffix))
+    {
+      partialNames.Add(name);
+      continue;
+    }
     CCombinePart part;
-    if (!part.Parse(fs2us(fileInfo.Name)))
+    if (!part.Parse(name))
       continue;
     if (autoDetect)
     {
@@ -585,9 +782,36 @@ void CApp::Combine()
     srcPanel.MessageBox_Error_LangID(IDS_COMBINE_NO_PARTS);
     return;
   }
-  const unsigned numDigits = !parts.IsEmpty() &&
-      (autoDetect || parts[0].Number <= selectedParts[0].Number)
-      ? parts[0].NumDigits : selectedParts[0].NumDigits;
+  CSplitInfo splitInfo = {};
+  FString infoPath;
+  bool hasSplitInfo = false;
+  unsigned numDigits = 3;
+  if (!parts.IsEmpty() && (selectedParts.IsEmpty() || parts[0].Number <= selectedParts[0].Number))
+    numDigits = parts[0].NumDigits;
+  else if (!selectedParts.IsEmpty())
+    numDigits = selectedParts[0].NumDigits;
+
+  if (base.Back() == L'.')
+  {
+    infoPath = us2fs(srcPath + base.Left(base.Len() - 1) + kSplitInfoSuffix);
+    const HRESULT result = ReadSplitInfo(infoPath, splitInfo);
+    if (FAILED(result))
+    {
+      UString message = XZipLanguage::Text(L"无法读取分卷记录。", L"Cannot read the split record.");
+      message.Add_LF();
+      message += fs2us(infoPath);
+      srcPanel.MessageBox_Error_2Lines_Message_HRESULT(message, result);
+      return;
+    }
+    if (result == S_OK)
+    {
+      hasSplitInfo = true;
+      CVolSeqName sequence;
+      sequence.SetNumDigits(splitInfo.NumVolumes);
+      numDigits = sequence.ChangedPart.Len();
+    }
+  }
+
   const UString firstName = CombinePartName(base, 1, numDigits);
   if (parts.IsEmpty())
   {
@@ -625,6 +849,45 @@ void CApp::Combine()
     if (parts.FindInSorted(part) < 0)
     {
       srcPanel.MessageBox_Error(MyFormatNew(IDS_COMBINE_MISSING_PART, part.Name));
+      return;
+    }
+  }
+  const UInt64 expectedVolumes = hasSplitInfo ? splitInfo.NumVolumes : (UInt64)-1;
+  FOR_VECTOR (i, partialNames)
+  {
+    const UString &name = partialNames[i];
+    if (IsUnfinishedCombinePart(name, base, numDigits, parts.Size(), expectedVolumes))
+    {
+      UString message = XZipLanguage::Text(L"分卷尚未完成，无法合并。", L"An unfinished part prevents combining this group.");
+      message.Add_LF();
+      message += name;
+      srcPanel.MessageBox_Error(message);
+      return;
+    }
+  }
+  if (hasSplitInfo)
+  {
+    if (parts.Size() < splitInfo.NumVolumes)
+    {
+      const UString missingName = CombinePartName(base, (UInt64)parts.Size() + 1, numDigits);
+      srcPanel.MessageBox_Error(MyFormatNew(IDS_COMBINE_MISSING_PART, missingName));
+      return;
+    }
+    if (!splitInfo.Complete)
+    {
+      UString message = XZipLanguage::Text(L"这组分卷未完成，无法合并。", L"This split set was never completed and cannot be combined.");
+      message.Add_LF();
+      message += fs2us(infoPath);
+      srcPanel.MessageBox_Error(message);
+      return;
+    }
+    if (parts.Size() != splitInfo.NumVolumes || combiner.TotalSize != splitInfo.TotalSize)
+    {
+      UString message = XZipLanguage::Text(L"分卷数量或总大小与分卷记录不符。",
+          L"The part count or total size does not match the split record.");
+      message.Add_LF();
+      message += fs2us(infoPath);
+      srcPanel.MessageBox_Error(message);
       return;
     }
   }

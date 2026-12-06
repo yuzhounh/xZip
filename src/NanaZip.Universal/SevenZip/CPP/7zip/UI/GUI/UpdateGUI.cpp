@@ -1,6 +1,9 @@
 ﻿// UpdateGUI.cpp
 
 #include "StdAfx.h"
+// **************** NanaZip Modification Start ****************
+#include <K7User.XZipLanguage.h>
+// **************** NanaZip Modification End ****************
 #include <map>
 #include "../../../../../../NanaZip.UI.Modern/xZip.ShellMenu.h"
 
@@ -49,6 +52,11 @@ UString HResultToMessage(HRESULT errorCode);
 class CThreadUpdating: public CProgressThreadVirt
 {
   HRESULT ProcessVirt() Z7_override;
+  // **************** NanaZip Modification Start ****************
+  HRESULT ProcessBatch();
+  void ProcessWasFinished_GuiVirt() Z7_override;
+  UString _batchSummary;
+  // **************** NanaZip Modification End ****************
 public:
   CCodecs *codecs;
   const CObjectVector<COpenType> *formatIndices;
@@ -57,10 +65,18 @@ public:
   NWildcard::CCensor *WildcardCensor;
   CUpdateOptions *Options;
   bool needSetPath;
+  // **************** NanaZip Modification Start ****************
+  bool SeparateItems = false;
+  HRESULT BatchResult = E_FAIL;
+  // **************** NanaZip Modification End ****************
 };
  
 HRESULT CThreadUpdating::ProcessVirt()
 {
+  // **************** NanaZip Modification Start ****************
+  if (SeparateItems)
+    return ProcessBatch();
+  // **************** NanaZip Modification End ****************
   CUpdateErrorInfo ei;
   HRESULT res = UpdateArchive(codecs, *formatIndices, *cmdArcPath,
       *WildcardCensor, *Options,
@@ -554,6 +570,145 @@ static HRESULT ShowDialog(
   return S_OK;
 }
 
+// **************** NanaZip Modification Start ****************
+static HRESULT BuildSeparateArchivePath(const UString &source, const CUpdateOptions &options,
+    std::map<std::wstring, UInt32, xZip::ShellMenu::CaseInsensitiveWStringCompare> &nextSuffix,
+    UString &output)
+{
+  NFind::CFileInfo info;
+  if (!info.Find(us2fs(source)))
+    return GetLastError_noZero_HRESULT();
+  UString stem = fs2us(info.Name);
+  if (!info.IsDir())
+  {
+    const int dot = stem.ReverseFind_Dot();
+    if (dot > 0) stem = stem.Left(dot);
+  }
+  UInt32 &next = nextSuffix[stem.Ptr()];
+  if (next == 0) next = 1;
+  for (UInt32 suffix = next;; ++suffix)
+  {
+    UString name = stem;
+    if (suffix > 1)
+    {
+      name += L" (";
+      name.Add_UInt32(suffix);
+      name += L')';
+    }
+    output = options.ArchivePath.Prefix + name + L'.' + options.ArchivePath.BaseExtension;
+    if (GetFileAttributesW(output) == INVALID_FILE_ATTRIBUTES)
+    {
+      const DWORD error = GetLastError();
+      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+        return HRESULT_FROM_WIN32(error);
+      next = suffix + 1;
+      return S_OK;
+    }
+    if (suffix == (UInt32)-1)
+      return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+  }
+}
+
+HRESULT CThreadUpdating::ProcessBatch()
+{
+  UInt64 total = 0, succeeded = 0, failed = 0;
+  FOR_VECTOR (i, WildcardCensor->CensorPaths)
+    if (WildcardCensor->CensorPaths[i].Include)
+      ++total;
+  if (total == 0)
+    return E_INVALIDARG;
+
+  Sync.SetBatchArchiveProgress(0, total);
+  HRESULT stopped = S_OK;
+  std::map<std::wstring, UInt32, xZip::ShellMenu::CaseInsensitiveWStringCompare> nextSuffix;
+  FOR_VECTOR (i, WildcardCensor->CensorPaths)
+  {
+    const NWildcard::CCensorPath &source = WildcardCensor->CensorPaths[i];
+    if (!source.Include)
+      continue;
+    stopped = Sync.CheckStop();
+    if (stopped != S_OK)
+      break;
+
+    Sync.Set_TitleFileName(source.Path);
+    Sync.Set_FilePath(L"");
+    UString output;
+    HRESULT result = BuildSeparateArchivePath(source.Path, *Options, nextSuffix, output);
+    CUpdateErrorInfo error;
+    UpdateCallbackGUI->Init();
+    if (result == S_OK)
+    {
+      CUpdateOptions item = *Options;
+      item.CreateNewOnly = true;
+      if (!item.SetArcPath(codecs, output))
+        result = E_INVALIDARG;
+      else
+      {
+        NWildcard::CCensor itemCensor;
+        itemCensor.AddPreItem_NoWildcard(source.Path);
+        itemCensor.AddPathsToCensor(item.PathMode);
+        result = UpdateArchive(codecs, *formatIndices, output, itemCensor, item,
+            error, UpdateCallbackGUI, UpdateCallbackGUI, true);
+        if (result == S_OK && error.SystemError != 0)
+          result = HRESULT_FROM_WIN32(error.SystemError);
+      }
+    }
+
+    if (result == E_ABORT)
+    {
+      stopped = result;
+      break;
+    }
+    if (result == S_OK && UpdateCallbackGUI->FailedFiles.IsEmpty())
+      ++succeeded;
+    else
+    {
+      ++failed;
+      if (result == S_OK)
+        result = E_FAIL;
+      if (error.Message.IsEmpty())
+        Sync.AddError_Code_Name(result, source.Path);
+      else
+        Sync.AddError_Message_Name(GetUnicodeString(error.Message), source.Path);
+      FOR_VECTOR (j, error.FileNames)
+        Sync.AddContextLine(fs2us(error.FileNames[j]));
+      if (result == E_OUTOFMEMORY || result == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ||
+          result == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))
+        stopped = result;
+    }
+    Sync.SetBatchArchiveProgress(succeeded + failed, total);
+    if (stopped != S_OK)
+      break;
+  }
+  UpdateCallbackGUI->FailedFiles.Clear();
+  BatchResult = stopped != S_OK ? stopped : (failed == 0 ? S_OK : (succeeded ? S_FALSE : E_FAIL));
+  _batchSummary = XZipLanguage::Text(L"成功 ", L"Succeeded ");
+  _batchSummary.Add_UInt64(succeeded);
+  _batchSummary += XZipLanguage::Text(L"，失败 ", L", failed ");
+  _batchSummary.Add_UInt64(failed);
+  if (succeeded + failed < total)
+  {
+    _batchSummary += XZipLanguage::Text(L"，未处理 ", L", not processed ");
+    _batchSummary.Add_UInt64(total - succeeded - failed);
+  }
+  Sync.Set_FilePath(L"");
+  Sync.Set_TitleFileName(L"");
+  Sync.Set_Status(_batchSummary);
+  return S_OK;
+}
+
+void CThreadUpdating::ProcessWasFinished_GuiVirt()
+{
+  extern bool g_DisableUserQuestions;
+  if (SeparateItems && !g_DisableUserQuestions && !_batchSummary.IsEmpty())
+  {
+    MessageBoxW(*this, _batchSummary,
+        XZipLanguage::Text(L"批量压缩结果", L"Batch compression results"), MB_OK);
+    MessagesDisplayed = true;
+  }
+}
+// **************** NanaZip Modification End ****************
+
 HRESULT UpdateGUI(
     CCodecs *codecs,
     const CObjectVector<COpenType> &formatIndices,
@@ -578,67 +733,10 @@ HRESULT UpdateGUI(
     options.SfxModule += kDefaultSfxModule;
   }
 
-  // **************** NanaZip Modification Start ****************
-  // One settings dialog, followed by sequential native update operations. This
-  // executes in the operation host, never on Explorer's COM/UI thread.
-  if (separateItems)
-  {
-    const ULONGLONG deadline = CProgressDialog::BatchProgressDeadline();
-    const UString destination = options.ArchivePath.Prefix;
-    const UString extension = options.ArchivePath.BaseExtension;
-    std::map<std::wstring, UInt32, xZip::ShellMenu::CaseInsensitiveWStringCompare> nextSuffix;
-    FOR_VECTOR (i, censor.CensorPaths)
-    {
-      const NWildcard::CCensorPath &source = censor.CensorPaths[i];
-      if (!source.Include) continue;
-      NFind::CFileInfo info;
-      if (!info.Find(us2fs(source.Path))) return HRESULT_FROM_WIN32(GetLastError());
-      UString name = fs2us(info.Name);
-      if (!info.IsDir())
-      {
-        const int dot = name.ReverseFind_Dot();
-        if (dot > 0) name = name.Left(dot);
-      }
-      UString stem = name;
-      UString output;
-      UInt32 &next = nextSuffix[stem.Ptr()];
-      if (next == 0) next = 1;
-      for (UInt32 suffix = next;; ++suffix)
-      {
-        name = stem;
-        if (suffix > 1) { name += L" ("; name.Add_UInt32(suffix); name += L')'; }
-        output = destination + name + L'.' + extension;
-        const DWORD attributes = GetFileAttributesW(output);
-        if (attributes == INVALID_FILE_ATTRIBUTES)
-        {
-          const DWORD error = GetLastError();
-          if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
-            return HRESULT_FROM_WIN32(error);
-          next = suffix + 1;
-          break;
-        }
-        if (suffix == (UInt32)-1) return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
-      }
-      CUpdateOptions itemOptions = options;
-      itemOptions.CreateNewOnly = true;
-      if (!itemOptions.SetArcPath(codecs, output)) return E_INVALIDARG;
-      NWildcard::CCensor itemCensor;
-      itemCensor.AddPreItem_NoWildcard(source.Path);
-      itemCensor.AddPathsToCensor(options.PathMode);
-      bool itemMessage = false;
-      const HRESULT result = UpdateGUI(codecs, formatIndices, output, itemCensor,
-          itemOptions, false, itemMessage, callback, hwndParent, false, deadline);
-      messageWasDisplayed = itemMessage;
-      if (result != S_OK) return result;
-      if (!callback->FailedFiles.IsEmpty()) return E_FAIL;
-    }
-    return S_OK;
-  }
-  // **************** NanaZip Modification End ****************
-
   CThreadUpdating tu;
 // **************** NanaZip Modification Start ****************
-  tu.UseBatchDeadline(batchDeadline);
+  tu.SeparateItems = separateItems;
+  tu.UseBatchDeadline(separateItems ? CProgressDialog::BatchProgressDeadline() : batchDeadline);
 // **************** NanaZip Modification End ****************
 
   tu.needSetPath = needSetPath;
@@ -676,5 +774,5 @@ HRESULT UpdateGUI(
   RINOK(tu.Create(title, hwndParent))
 
   messageWasDisplayed = tu.ThreadFinishedOK && tu.MessagesDisplayed;
-  return tu.Result;
+  return (separateItems && tu.Result == S_OK) ? tu.BatchResult : tu.Result;
 }

@@ -180,6 +180,10 @@ HRESULT CPanel::CopyTo(CCopyToOptions &options, const CRecordVector<UInt32> &ind
     UStringVector *messages,
     bool &usePassword, UString &password)
 {
+  // **************** NanaZip Modification Start ****************
+  if (options.moveMode && !CheckCurrentFileSnapshot())
+    return E_ABORT;
+  // **************** NanaZip Modification End ****************
   if (options.NeedRegistryZone && !options.testMode)
   {
     CContextMenuInfo ci;
@@ -225,6 +229,9 @@ HRESULT CPanel::CopyTo(CCopyToOptions &options, const CRecordVector<UInt32> &ind
   CPanelCopyThread extracter;
 
   extracter.ExtractCallbackSpec = new CExtractCallbackImp;
+  // **************** NanaZip Modification Start ****************
+  extracter.ExtractCallbackSpec->PreserveOverwriteTarget = IsFSFolder();
+  // **************** NanaZip Modification End ****************
   extracter.ExtractCallback = extracter.ExtractCallbackSpec;
 
   extracter.options = &options;

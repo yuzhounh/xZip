@@ -6,6 +6,16 @@
 
 #include <TlHelp32.h>
 
+// **************** NanaZip Modification Start ****************
+#include <bcrypt.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#include <cstring>
+#include <K7User.XZipLanguage.h>
+#include "../../../Windows/FileIO.h"
+#pragma comment(lib, "bcrypt.lib")
+// **************** NanaZip Modification End ****************
+
 #include "../../../Common/IntToString.h"
 
 #include "../../../Common/AutoPtr.h"
@@ -416,6 +426,106 @@ public:
 };
 
 
+// **************** NanaZip Modification Start ****************
+static const unsigned kEditDigestSize = 32;
+
+static bool ReadArchiveEditDigest(CFSTR path, Byte (&digest)[kEditDigestSize],
+    CProgressSync *sync = NULL)
+{
+  NIO::CInFile file;
+  if (!file.Open(path))
+    return false;
+  UInt64 completed = 0;
+  if (sync)
+  {
+    UInt64 size;
+    if (file.GetLength(size))
+      sync->Set_NumBytesTotal(size);
+    sync->Set_FilePath(fs2us(path));
+  }
+
+  struct CHashHandles
+  {
+    BCRYPT_ALG_HANDLE Algorithm = NULL;
+    BCRYPT_HASH_HANDLE Hash = NULL;
+    ~CHashHandles()
+    {
+      if (Hash) BCryptDestroyHash(Hash);
+      if (Algorithm) BCryptCloseAlgorithmProvider(Algorithm, 0);
+    }
+  } handles;
+  if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&handles.Algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0)) ||
+      !BCRYPT_SUCCESS(BCryptCreateHash(handles.Algorithm, &handles.Hash, NULL, 0, NULL, 0, 0)))
+    return false;
+
+  Byte buffer[64 * 1024];
+  for (;;)
+  {
+    UInt32 size;
+    if (!file.Read(buffer, sizeof(buffer), size))
+      return false;
+    if (size == 0)
+      break;
+    if (!BCRYPT_SUCCESS(BCryptHashData(handles.Hash, buffer, size, 0)))
+      return false;
+    completed += size;
+    if (sync && sync->Set_NumBytesCur(completed) != S_OK)
+      return false;
+  }
+  return BCRYPT_SUCCESS(BCryptFinishHash(handles.Hash, digest, sizeof(digest), 0));
+}
+
+class CEditDigestThread : public CProgressThreadVirt
+{
+  HRESULT ProcessVirt()
+  {
+    HasDigest = ReadArchiveEditDigest(Path, Digest, &Sync);
+    return S_OK;
+  }
+public:
+  FString Path;
+  Byte Digest[kEditDigestSize];
+  bool HasDigest = false;
+};
+
+static void ShowPreservedArchiveEdit(HWND window, const CTempFileInfo &file, const wchar_t *reason)
+{
+  UString message = reason;
+  message.Add_LF();
+  message += XZipLanguage::Text(L"已保留副本 ", L"Copy retained at ");
+  message += fs2us(file.FilePath);
+  const TASKDIALOG_BUTTON buttons[] = {
+    { 100, XZipLanguage::Text(L"打开所在目录", L"Open containing folder") },
+    { IDCANCEL, XZipLanguage::Text(L"关闭", L"Close") }
+  };
+  TASKDIALOGCONFIG config = {};
+  config.cbSize = sizeof(config);
+  config.hwndParent = window;
+  config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+  config.pszWindowTitle = L"xZip";
+  config.pszMainIcon = TD_WARNING_ICON;
+  config.pszContent = message;
+  config.cButtons = ARRAY_SIZE(buttons);
+  config.pButtons = buttons;
+  config.nDefaultButton = IDCANCEL;
+  int choice = IDCANCEL;
+  if (FAILED(::TaskDialogIndirect(&config, &choice, NULL, NULL)))
+    ::MessageBoxW(window, message, L"xZip", MB_OK | MB_ICONWARNING);
+  else if (choice == 100 &&
+      (INT_PTR)::ShellExecuteW(window, L"open", fs2us(file.FolderPath), NULL, NULL, SW_SHOWNORMAL) <= 32)
+    ::MessageBoxW(window, message, L"xZip", MB_OK | MB_ICONWARNING);
+}
+
+static const wchar_t *ArchiveEditConflictText()
+{
+  return XZipLanguage::Text(
+      L"原归档已变化，或无法唯一确认要写回的条目。",
+      L"The original archive has changed or the entry to update cannot be identified uniquely.");
+}
+
+static const LRESULT kArchiveEditTargetConflict = 2;
+// **************** NanaZip Modification End ****************
+
 struct CTmpProcessInfo: public CTempFileInfo
 {
   CChildProcesses Processes;
@@ -428,6 +538,22 @@ struct CTmpProcessInfo: public CTempFileInfo
 
   bool isExecutable;
   bool ReadOnly;
+  bool CompareContent = false;
+  bool HasOriginalDigest = false;
+  Byte OriginalDigest[kEditDigestSize];
+
+  bool GetEditChanged(const NFind::CFileInfo &fileInfo, bool &changed) const
+  {
+    changed = WasChanged(fileInfo);
+    if (changed || !CompareContent)
+      return true;
+
+    Byte current[kEditDigestSize];
+    if (!HasOriginalDigest || !ReadArchiveEditDigest(FilePath, current))
+      return false;
+    changed = std::memcmp(OriginalDigest, current, sizeof(current)) != 0;
+    return true;
+  }
 
   CTmpProcessInfo(): UsePassword(false), ReadOnly(false), isExecutable(false){}
 };
@@ -493,8 +619,16 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
     folderLink.ParentFolderPath = _currentFolderPrefix;
 
   if (!_parentFolders.IsEmpty())
+  {
     folderLink.ParentFolder = _folder;
+    // **************** NanaZip Modification Start ****************
+    CaptureArchiveWriteBackTarget(folderLink);
+    // **************** NanaZip Modification End ****************
+  }
 
+  // **************** NanaZip Modification Start ****************
+  folderLink.Session = ++_archiveSession;
+  // **************** NanaZip Modification End ****************
   _parentFolders.Add(folderLink);
   _parentFolders.Back().Library.Attach(_library.Detach());
 
@@ -606,10 +740,25 @@ HRESULT CPanel::OpenParentArchiveFolder()
   {
     if (folderLink.WasChanged(newFileInfo))
     {
+      // **************** NanaZip Modification Start ****************
+      UInt32 targetIndex;
+      if (!ResolveArchiveWriteBackTarget(folderLink, folderLinkPrev.Session, targetIndex))
+      {
+        ShowPreservedArchiveEdit(*this, folderLink, ArchiveEditConflictText());
+        return S_OK;
+      }
+      // **************** NanaZip Modification End ****************
       UString message = MyFormatNew(IDS_WANT_UPDATE_MODIFIED_FILE, folderLink.RelPath);
       if (::MessageBoxW((HWND)*this, message, L"xZip", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
       {
-        if (OnOpenItemChanged(folderLink.FileIndex, fs2us(folderLink.FilePath),
+        // **************** NanaZip Modification Start ****************
+        if (!ResolveArchiveWriteBackTarget(folderLink, folderLinkPrev.Session, targetIndex))
+        {
+          ShowPreservedArchiveEdit(*this, folderLink, ArchiveEditConflictText());
+          return S_OK;
+        }
+        // **************** NanaZip Modification End ****************
+        if (OnOpenItemChanged(targetIndex, fs2us(folderLink.FilePath),
             folderLinkPrev.UsePassword, folderLinkPrev.Password) != S_OK)
         {
           ::MessageBoxW((HWND)*this, MyFormatNew(IDS_CANNOT_UPDATE_FILE,
@@ -619,6 +768,18 @@ HRESULT CPanel::OpenParentArchiveFolder()
       }
     }
   }
+  // **************** NanaZip Modification Start ****************
+  else
+  {
+    const DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+    {
+      ShowPreservedArchiveEdit(*this, folderLink, XZipLanguage::Text(
+          L"无法读取内层归档的临时文件。", L"Could not read the temporary nested archive."));
+      return S_OK;
+    }
+  }
+  // **************** NanaZip Modification End ****************
   folderLink.DeleteDirAndFile();
   return S_OK;
 }
@@ -1163,31 +1324,91 @@ HRESULT CPanel::OnOpenItemChanged(UInt32 index, const wchar_t *fullFilePath,
   return t.Result;
 }
 
-LRESULT CPanel::OnOpenItemChanged(LPARAM lParam)
+// **************** NanaZip Modification Start ****************
+static const PROPID kArchiveWriteBackProperties[] = { kpidSize, kpidCRC, kpidMTime };
+
+static bool ReadArchiveFileIdentity(CFSTR path, BY_HANDLE_FILE_INFORMATION &info)
+{
+  NIO::CInFile file;
+  return file.Open_for_ReadAttributes(path) && file.GetFileInformation(&info);
+}
+
+void CPanel::CaptureArchiveWriteBackTarget(CTempFileInfo &info) const
+{
+  UInt32 count;
+  if (!_folder || _parentFolders.IsEmpty() || info.RelPath.IsEmpty() ||
+      _folder->GetNumberOfItems(&count) != S_OK || info.FileIndex >= count ||
+      !ReadArchiveFileIdentity(_parentFolders.Front().FilePath, info.TargetArchiveInfo))
+    return;
+
+  static_assert(ARRAY_SIZE(info.TargetProperties) == ARRAY_SIZE(kArchiveWriteBackProperties), "Archive entry properties");
+  for (unsigned i = 0; i < ARRAY_SIZE(kArchiveWriteBackProperties); ++i)
+    if (_folder->GetProperty(info.FileIndex, kArchiveWriteBackProperties[i], &info.TargetProperties[i]) != S_OK)
+      info.TargetProperties[i].Clear();
+  info.TargetArchiveSession = _parentFolders.Back().Session;
+}
+
+bool CPanel::ResolveArchiveWriteBackTarget(const CTempFileInfo &info, UInt64 session, UInt32 &index) const
+{
+  if (!_folder || _parentFolders.IsEmpty() || info.TargetArchiveSession == 0 ||
+      info.TargetArchiveSession != session)
+    return false;
+
+  BY_HANDLE_FILE_INFORMATION current;
+  if (!ReadArchiveFileIdentity(_parentFolders.Front().FilePath, current))
+    return false;
+  const BY_HANDLE_FILE_INFORMATION &original = info.TargetArchiveInfo;
+  if (current.dwVolumeSerialNumber != original.dwVolumeSerialNumber ||
+      current.nFileIndexHigh != original.nFileIndexHigh || current.nFileIndexLow != original.nFileIndexLow ||
+      current.nFileSizeHigh != original.nFileSizeHigh || current.nFileSizeLow != original.nFileSizeLow ||
+      CompareFileTime(&current.ftCreationTime, &original.ftCreationTime) != 0 ||
+      CompareFileTime(&current.ftLastWriteTime, &original.ftLastWriteTime) != 0)
+    return false;
+
+  UInt32 count;
+  if (_folder->GetNumberOfItems(&count) != S_OK)
+    return false;
+  index = count;
+  for (UInt32 i = 0; i < count; ++i)
+  {
+    if (GetItemRelPath((int)i) != info.RelPath)
+      continue;
+    if (index != count)
+      return false;
+    index = i;
+  }
+  if (index == count)
+    return false;
+
+  for (unsigned i = 0; i < ARRAY_SIZE(kArchiveWriteBackProperties); ++i)
+  {
+    const NCOM::CPropVariant &originalProperty = info.TargetProperties[i];
+    if (originalProperty.vt == VT_EMPTY)
+      continue;
+    NCOM::CPropVariant property;
+    if (_folder->GetProperty(index, kArchiveWriteBackProperties[i], &property) != S_OK ||
+        property.vt != originalProperty.vt || property.Compare(originalProperty) != 0)
+      return false;
+  }
+  return true;
+}
+// **************** NanaZip Modification End ****************
+
+// **************** NanaZip Modification Start ****************
+LRESULT CPanel::OnOpenItemChanged(LPARAM lParam, bool checkOnly)
+// **************** NanaZip Modification End ****************
 {
   // DEBUG_PRINT_NUM("OnOpenItemChanged", GetCurrentThreadId());
 
   CTmpProcessInfo &tpi = *(CTmpProcessInfo *)lParam;
-  if (tpi.FullPathFolderPrefix != _currentFolderPrefix)
-    return 0;
-  UInt32 fileIndex = tpi.FileIndex;
-  UInt32 numItems;
-  _folder->GetNumberOfItems(&numItems);
-
-  // This code is not 100% OK for cases when there are several files with
-  // tpi.RelPath name and there are changes in archive before update.
-  // So tpi.FileIndex can point to another file.
-
-  if (fileIndex >= numItems || GetItemRelPath(fileIndex) != tpi.RelPath)
-  {
-    UInt32 i;
-    for (i = 0; i < numItems; i++)
-      if (GetItemRelPath(i) == tpi.RelPath)
-        break;
-    if (i == numItems)
-      return 0;
-    fileIndex = i;
-  }
+  // **************** NanaZip Modification Start ****************
+  UInt32 fileIndex;
+  if (_parentFolders.IsEmpty() || tpi.FullPathFolderPrefix != _currentFolderPrefix ||
+      !ResolveArchiveWriteBackTarget(tpi, _parentFolders.Back().Session, fileIndex))
+    return kArchiveEditTargetConflict;
+  if (checkOnly)
+    return 1;
+  // **************** NanaZip Modification End ****************
 
   CSelectedState state;
   SaveSelectedState(state);
@@ -1371,7 +1592,16 @@ static THREAD_FUNC_DECL MyThreadFunction(void *param)
 
     if (mainProcessWasSet)
     {
-      if (tpi->WasChanged(newFileInfo))
+      // **************** NanaZip Modification Start ****************
+      bool changed;
+      if (!tpi->GetEditChanged(newFileInfo, changed))
+      {
+        ShowPreservedArchiveEdit(g_HWND, *tpi, XZipLanguage::Text(
+            L"无法核对编辑后的文件内容。", L"Could not verify the edited file."));
+        return 0;
+      }
+      if (changed)
+      // **************** NanaZip Modification End ****************
       {
         UString m = MyFormatNew(IDS_CANNOT_UPDATE_FILE, fs2us(tpi->FilePath));
         if (tpi->ReadOnly)
@@ -1384,11 +1614,26 @@ static THREAD_FUNC_DECL MyThreadFunction(void *param)
           return 0;
         }
         {
+          // **************** NanaZip Modification Start ****************
+          if (SendMessage(tpi->Window, kOpenItemChanged, 1, (LONG_PTR)tpi) != 1)
+          {
+            ShowPreservedArchiveEdit(g_HWND, *tpi, ArchiveEditConflictText());
+            return 0;
+          }
+          // **************** NanaZip Modification End ****************
           const UString message = MyFormatNew(IDS_WANT_UPDATE_MODIFIED_FILE, tpi->RelPath);
           if (::MessageBoxW(g_HWND, message, L"xZip", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
           {
             // DEBUG_PRINT_NUM("SendMessage", GetCurrentThreadId());
-            if (SendMessage(tpi->Window, kOpenItemChanged, 0, (LONG_PTR)tpi) != 1)
+            const LRESULT updated = SendMessage(tpi->Window, kOpenItemChanged, 0, (LONG_PTR)tpi);
+            // **************** NanaZip Modification Start ****************
+            if (updated == kArchiveEditTargetConflict)
+            {
+              ShowPreservedArchiveEdit(g_HWND, *tpi, ArchiveEditConflictText());
+              return 0;
+            }
+            // **************** NanaZip Modification End ****************
+            if (updated != 1)
             {
               ::MessageBoxW(g_HWND, m, L"xZip", MB_OK | MB_ICONSTOP);
               return 0;
@@ -1418,14 +1663,28 @@ static THREAD_FUNC_DECL MyThreadFunction(void *param)
 
     bool finded = newFileInfo.Find(tpi->FilePath);
 
-    if (!needCheckTimestamp || !finded || !tpi->WasChanged(newFileInfo))
+    // **************** NanaZip Modification Start ****************
+    const DWORD findError = finded ? ERROR_SUCCESS : GetLastError();
+    bool changed = false;
+    if (needCheckTimestamp)
+    {
+      if (finded)
+      {
+        if (!tpi->GetEditChanged(newFileInfo, changed))
+          return 0;
+      }
+      else if (tpi->CompareContent && findError != ERROR_FILE_NOT_FOUND && findError != ERROR_PATH_NOT_FOUND)
+        return 0;
+    }
+    if (!changed)
+    // **************** NanaZip Modification End ****************
     {
       DEBUG_PRINT("Delete Temp file");
       tpi->DeleteDirAndFile();
 // **************** NanaZip Modification Start ****************
 // *  If opening a excutable file, we delete all the files in the temp folder after closing it, not just the executable file.
 
-      if (tpi->isExecutable) {
+      if (tpi->isExecutable && !tpi->CompareContent) {
           NWindows::NFile::NDir::RemoveDirWithSubItems(tpi->FolderPath);
     }
 // **************** NanaZip Modification End ****************
@@ -1892,6 +2151,11 @@ void CPanel::OpenItemInArchive(int index, bool tryInternal, bool tryExternal, bo
   tpi->FolderPath = tempDir;
   tpi->FilePath = tempFilePath;
   tpi->NeedDelete = true;
+  // **************** NanaZip Modification Start ****************
+  tpi->FileIndex = index;
+  tpi->RelPath = relPath;
+  tpi->CompareContent = editMode;
+  // **************** NanaZip Modification End ****************
   tpi->UsePassword = usePassword;
   tpi->Password = password;
   tpi->ReadOnly = IsThereReadOnlyFolder();
@@ -1900,6 +2164,33 @@ void CPanel::OpenItemInArchive(int index, bool tryInternal, bool tryExternal, bo
 
   if (!tpi->FileInfo.Find(tempFilePath))
     return;
+
+  // **************** NanaZip Modification Start ****************
+  CaptureArchiveWriteBackTarget(*tpi);
+  if (editMode)
+  {
+    if (tpi->FileInfo.Size < ((UInt64)32 << 20))
+      tpi->HasOriginalDigest = ReadArchiveEditDigest(tempFilePath, tpi->OriginalDigest);
+    else
+    {
+      CEditDigestThread digest;
+      digest.Path = tempFilePath;
+      digest.WaitMode = true;
+      digest.ShowCompressionInfo = false;
+      digest.IconID = IDI_ICON;
+      if (digest.Create(XZipLanguage::Text(L"正在读取待编辑文件", L"Reading file before editing"), *this) == S_OK)
+      {
+        if (digest.Sync.Get_Stopped())
+          return;
+        if (digest.Result == S_OK && digest.HasDigest)
+        {
+          std::memcpy(tpi->OriginalDigest, digest.Digest, kEditDigestSize);
+          tpi->HasOriginalDigest = true;
+        }
+      }
+    }
+  }
+  // **************** NanaZip Modification End ****************
 
   CTmpProcessInfoRelease tmpProcessInfoRelease(*tpi);
 
@@ -1921,8 +2212,6 @@ void CPanel::OpenItemInArchive(int index, bool tryInternal, bool tryExternal, bo
 
   tpi->Window = (HWND)(*this);
   tpi->FullPathFolderPrefix = _currentFolderPrefix;
-  tpi->FileIndex = index;
-  tpi->RelPath = relPath;
 // **************** NanaZip Modification Start ****************
 // toggle auto extract on opening exe
   if (FindExt(kExeExtensions, name))
@@ -1936,7 +2225,19 @@ void CPanel::OpenItemInArchive(int index, bool tryInternal, bool tryExternal, bo
 
   ::CThread th;
   if (Thread_Create(&th, MyThreadFunction, tpi) != 0)
+  {
+    // **************** NanaZip Modification Start ****************
+    if (editMode)
+    {
+      tempDirectory.DisableDeleting();
+      tmpProcessInfoRelease._needDelete = false;
+      ShowPreservedArchiveEdit(*this, *tpi, XZipLanguage::Text(
+          L"无法跟踪编辑器的退出状态。", L"Could not monitor when the editor closes."));
+      return;
+    }
+    // **************** NanaZip Modification End ****************
     throw 271824;
+  }
   g_ExitEventLauncher._threads.Add(th);
   g_ExitEventLauncher._numActiveThreads++;
 

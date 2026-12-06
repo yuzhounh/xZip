@@ -9,6 +9,11 @@
 
 #include "../../IPassword.h"
 
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+#include "../../../Windows/FileDir.h"
+#endif
+// **************** NanaZip Modification End ****************
 #include "../../Common/FileStreams.h"
 #include "../../Common/ProgressUtils.h"
 #include "../../Common/StreamObjects.h"
@@ -416,6 +421,13 @@ private:
 
   CReadArcItem _item;
   FString _diskFilePath;
+// **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  FString _overwriteTarget;
+  NWindows::NFile::NDir::CTempFile _overwriteStage;
+  bool _overwriteStageOpened = false;
+  #endif
+// **************** NanaZip Modification End ****************
 
   CProcessedFileInfo _fi;
 
@@ -600,7 +612,9 @@ private:
   void CorrectPathParts();
   void CreateFolders();
   
-  HRESULT CheckExistFile(FString &fullProcessedPath, bool &needExit);
+// **************** NanaZip Modification Start ****************
+  HRESULT CheckExistFile(FString &fullProcessedPath, bool &needExit, bool stageOverwrite);
+// **************** NanaZip Modification End ****************
   HRESULT GetExtractStream(CMyComPtr<ISequentialOutStream> &outStreamLoc, bool &needExit);
   HRESULT GetItem(UInt32 index);
 

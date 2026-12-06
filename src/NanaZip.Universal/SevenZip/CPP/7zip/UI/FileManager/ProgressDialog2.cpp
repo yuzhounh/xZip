@@ -202,6 +202,15 @@ void CProgressSync::Set_TitleFileName(const UString &fileName)
   _titleFileName = fileName;
 }
 
+// **************** NanaZip Modification Start ****************
+void CProgressSync::SetBatchArchiveProgress(UInt64 completed, UInt64 total)
+{
+  CRITICAL_LOCK
+  _batchArchivesCompleted = completed;
+  _batchArchivesTotal = total;
+}
+// **************** NanaZip Modification End ****************
+
 void CProgressSync::Set_Status(const UString &s)
 {
   CRITICAL_LOCK
@@ -624,6 +633,9 @@ static UInt64 MyMultAndDiv(UInt64 mult1, UInt64 mult2, UInt64 divider)
 void CProgressDialog::UpdateStatInfo(bool showAll)
 {
   UInt64 total, completed, totalFiles, completedFiles, inSize, outSize;
+  // **************** NanaZip Modification Start ****************
+  UInt64 batchTotal, batchCompleted;
+  // **************** NanaZip Modification End ****************
   bool filesProgressMode;
 
   bool titleFileName_Changed;
@@ -639,6 +651,10 @@ void CProgressDialog::UpdateStatInfo(bool showAll)
     inSize = Sync._inSize;
     outSize = Sync._outSize;
     filesProgressMode = Sync._filesProgressMode;
+    // **************** NanaZip Modification Start ****************
+    batchTotal = Sync._batchArchivesTotal;
+    batchCompleted = Sync._batchArchivesCompleted;
+    // **************** NanaZip Modification End ****************
 
     GetChangedString(Sync._titleFileName, _titleFileName, titleFileName_Changed);
     GetChangedString(Sync._filePath, _filePath, curFilePath_Changed);
@@ -653,8 +669,10 @@ void CProgressDialog::UpdateStatInfo(bool showAll)
 
   UInt32 curTime = ::GetTickCount();
 
-  const UInt64 progressTotal = filesProgressMode ? totalFiles : total;
-  const UInt64 progressCompleted = filesProgressMode ? completedFiles : completed;
+  // **************** NanaZip Modification Start ****************
+  const UInt64 progressTotal = batchTotal != 0 ? batchTotal : (filesProgressMode ? totalFiles : total);
+  const UInt64 progressCompleted = batchTotal != 0 ? batchCompleted : (filesProgressMode ? completedFiles : completed);
+  // **************** NanaZip Modification End ****************
   {
     if (IS_UNDEFINED_VAL(progressTotal))
     {
@@ -898,6 +916,14 @@ void CProgressDialog::ModernUpdateStatus()
         Status.ProcessedSize = this->Sync._completedBytes;
         Status.TotalFiles = this->Sync._totalFiles;
         Status.ProcessedFiles = this->Sync._curFiles;
+        // **************** NanaZip Modification Start ****************
+        if (this->Sync._batchArchivesTotal != 0)
+        {
+            Status.BytesProgressMode = false;
+            Status.TotalFiles = this->Sync._batchArchivesTotal;
+            Status.ProcessedFiles = this->Sync._batchArchivesCompleted;
+        }
+        // **************** NanaZip Modification End ****************
         Status.InputSize = this->Sync._inSize;
         Status.OutputSize = this->Sync._outSize;
         {
@@ -1422,7 +1448,22 @@ void CProgressDialog::SetTitleText()
 {
   // **************** NanaZip Modification Start ****************
   // Native fallback follows the same concise-caption rule as XAML progress.
-  SetText(_title);
+  UInt64 total, completed;
+  {
+    NSynchronization::CCriticalSectionLock lock(Sync._cs);
+    total = Sync._batchArchivesTotal;
+    completed = Sync._batchArchivesCompleted;
+  }
+  UString title = _title;
+  if (total != 0)
+  {
+    title += L" (";
+    title.Add_UInt64(completed < total ? completed + 1 : total);
+    title += L" / ";
+    title.Add_UInt64(total);
+    title += L')';
+  }
+  SetText(title);
   // **************** NanaZip Modification End ****************
 }
 

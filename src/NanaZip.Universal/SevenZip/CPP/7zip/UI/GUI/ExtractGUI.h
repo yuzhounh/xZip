@@ -34,8 +34,22 @@ HRESULT ExtractGUI(
     bool showDialog,
     bool &messageWasDisplayed,
     CExtractCallbackImp *extractCallback,
+    HWND hwndParent = NULL);
+
 // **************** NanaZip Modification Start ****************
-    HWND hwndParent = NULL, ULONGLONG batchDeadline = 0);
+
+#ifndef Z7_SFX
+HRESULT ExtractBatchGUI(
+    CCodecs *codecs,
+    const CObjectVector<COpenType> &formatIndices,
+    const CIntVector &excludedFormatIndices,
+    NWildcard::CCensor &archiveCensor,
+    const NWildcard::CCensorNode &wildcardCensor,
+    const CExtractOptions &options,
+    CHashBundle *hashBundle,
+    const CExtractCallbackImp &initialCallback,
+    bool &messageWasDisplayed);
+#endif
 // **************** NanaZip Modification End ****************
 
 #endif

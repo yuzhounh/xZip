@@ -25,7 +25,7 @@ xZip 基于 [NanaZip](https://github.com/M2Team/NanaZip) 和 [7-Zip](https://www
   <img src="Documents/xZip-File-Manager.png" width="800" alt="xZip 主界面，显示菜单、工具栏和示例文件列表">
 </p>
 
-0.5 将在用的源码和资源集中到 [src](src/README.md)，并清理了旧上游构建文件。Windows 界面和归档操作继续沿用原有行为。
+0.6 加强了分卷完整性检查、覆盖和编辑回写保护，改进了批量操作和大目录刷新。详见 [0.6 发布说明](https://github.com/yuzhounh/xZip/releases/tag/v0.6)。
 
 ## 功能特点
 

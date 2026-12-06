@@ -43,7 +43,15 @@ bool CPasswordDialog::OnInit()
   SetIcon(ICON_SMALL, NULL);
   SetIcon(ICON_BIG, NULL);
   ::MileSetWindowCaptionColorAttribute(*this, ::GetSysColor(COLOR_BTNFACE));
-  SetText(XZipLanguage::Text(L"输入密码", L"Enter password")); // "输入密码"
+  UString title = XZipLanguage::Text(L"输入密码", L"Enter password");
+  if (!BatchArchiveName.IsEmpty())
+  {
+    title += L" | ";
+    const int separator = BatchArchiveName.ReverseFind_PathSepar();
+    title += BatchArchiveName.Ptr(separator + 1);
+    SetItemText(IDCANCEL, XZipLanguage::Text(L"跳过此包(&S)", L"&Skip archive"));
+  }
+  SetText(title);
   SetItemText(IDT_PASSWORD_ENTER, XZipLanguage::Text(L"输入密码(&P):", L"Enter &password:")); // "输入密码(&P):"
   // **************** NanaZip Modification End ****************
 

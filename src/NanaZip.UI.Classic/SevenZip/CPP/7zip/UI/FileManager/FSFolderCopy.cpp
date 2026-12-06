@@ -13,11 +13,15 @@
 #include "../../../Windows/DLL.h"
 #include "../../../Windows/ErrorMsg.h"
 #include "../../../Windows/FileDir.h"
+#include "../../../Windows/FileIO.h"
 #include "../../../Windows/FileName.h"
 
 #include "../../Common/FilePathAutoRename.h"
 
 #include "FSFolder.h"
+// **************** NanaZip Modification Start ****************
+#include <K7User.XZipFileCommit.h>
+// **************** NanaZip Modification End ****************
 
 using namespace NWindows;
 using namespace NFile;
@@ -409,6 +413,9 @@ static HRESULT CopyFile_Ask(
   }
 
   Int32 writeAskResult;
+  // **************** NanaZip Modification Start ****************
+  const bool targetWasFile = NFind::DoesFileExist_Raw(destPath);
+  // **************** NanaZip Modification End ****************
   CMyComBSTR destPathResult;
   RINOK(state.Callback->AskWrite(
       fs2us(srcPath),
@@ -423,11 +430,35 @@ static HRESULT CopyFile_Ask(
     FString destPathNew = us2fs((LPCOLESTR)destPathResult);
     RINOK(state.Callback->SetCurrentFilePath(fs2us(srcPath)));
 
+    // **************** NanaZip Modification Start ****************
+    const FString target = destPathNew;
+    const bool stageOverwrite = targetWasFile && CompareFileNames(target, destPath) == 0;
+    CTempFile stage;
+    if (stageOverwrite)
+    {
+      if (state.MoveMode && !state.UseReadWriteMode)
+      {
+        const HRESULT moved = XZipFileCommit::Publish(srcPath, target, true);
+        if (moved == S_OK)
+        {
+          state.ProgressInfo.StartPos += srcFileInfo.Size;
+          return state.CallProgress();
+        }
+        if (moved != HRESULT_FROM_WIN32(ERROR_NOT_SAME_DEVICE))
+          return moved;
+      }
+      RINOK(XZipFileCommit::ReserveSiblingFile(stage, target))
+      destPathNew = stage.GetPath();
+    }
+    // **************** NanaZip Modification End ****************
+
     if (state.UseReadWriteMode)
     {
       NFsFolder::CCopyStateIO state2;
       state2.Progress = state.Callback;
-      state2.DeleteSrcFile = state.MoveMode;
+      // **************** NanaZip Modification Start ****************
+      state2.DeleteSrcFile = state.MoveMode && !stageOverwrite;
+      // **************** NanaZip Modification End ****************
       state2.TotalSize = state.ProgressInfo.TotalSize;
       state2.StartPos = state.ProgressInfo.StartPos;
 
@@ -451,7 +482,17 @@ static HRESULT CopyFile_Ask(
     {
       state.ProgressInfo.FileSize = srcFileInfo.Size;
       bool res;
-      if (state.MoveMode)
+      // **************** NanaZip Modification Start ****************
+      if (stageOverwrite)
+      {
+        const HRESULT copied = XZipFileCommit::CopyIntoStage(srcPath, destPathNew,
+            CopyProgressRoutine, &state.ProgressInfo);
+        RINOK(state.ProgressInfo.ProgressResult)
+        RINOK(copied)
+        res = true;
+      }
+      else if (state.MoveMode)
+      // **************** NanaZip Modification End ****************
         res = state.MoveFile_Sys(srcPath, destPathNew);
       else
         res = state.CopyFile_Sys(srcPath, destPathNew);
@@ -464,6 +505,15 @@ static HRESULT CopyFile_Ask(
       }
       state.ProgressInfo.StartPos += state.ProgressInfo.FileSize;
     }
+    // **************** NanaZip Modification Start ****************
+    if (stageOverwrite)
+    {
+      RINOK(XZipFileCommit::Publish(destPathNew, target, true))
+      stage.DisableDeleting();
+      if (state.MoveMode && !DeleteFileAlways(srcPath))
+        return GetLastError_noZero_HRESULT();
+    }
+    // **************** NanaZip Modification End ****************
   }
   else
   {

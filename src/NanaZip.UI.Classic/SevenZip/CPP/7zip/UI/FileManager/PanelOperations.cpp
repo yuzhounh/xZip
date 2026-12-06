@@ -117,6 +117,10 @@ void CPanel::MessageBoxErrorForUpdate(HRESULT errorCode, UINT resourceID)
 
 void CPanel::DeleteItems(bool NON_CE_VAR(toRecycleBin))
 {
+  // **************** NanaZip Modification Start ****************
+  if (!CheckCurrentFileSnapshot())
+    return;
+  // **************** NanaZip Modification End ****************
   CDisableTimerProcessing disableTimerProcessing(*this);
   CRecordVector<UInt32> indices;
   GetOperatedItemIndices(indices);

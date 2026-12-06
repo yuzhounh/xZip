@@ -2,6 +2,10 @@
 
 #include "StdAfx.h"
 
+// **************** NanaZip Modification Start ****************
+#include <K7User.XZipLanguage.h>
+// **************** NanaZip Modification End ****************
+
 #include "../../../Common/ComTry.h"
 #include "../../../Common/IntToString.h"
 #include "../../../Common/Lang.h"
@@ -59,7 +63,12 @@ void CExtractCallbackImp::Init()
 void CExtractCallbackImp::AddError_Message(LPCWSTR s)
 {
   ThereAreMessageErrors = true;
-  ProgressDialog->Sync.AddError_Message(s);
+  // **************** NanaZip Modification Start ****************
+  if (BatchAttempt)
+    BatchAttempt->Errors.Add(s);
+  else
+    ProgressDialog->Sync.AddError_Message(s);
+  // **************** NanaZip Modification End ****************
 }
 
 void CExtractCallbackImp::AddError_Message_ShowArcPath(LPCWSTR s)
@@ -258,6 +267,16 @@ Z7_COM7F_IMF(CExtractCallbackImp::MessageError(const wchar_t *s))
 
 HRESULT CExtractCallbackImp::MessageError(const char *message, const FString &path)
 {
+  // **************** NanaZip Modification Start ****************
+  if (BatchAttempt)
+  {
+    UString detail = fs2us(path);
+    detail.Add_LF();
+    detail += GetUnicodeString(message);
+    AddError_Message(detail);
+    return S_OK;
+  }
+  // **************** NanaZip Modification End ****************
   ThereAreMessageErrors = true;
   ProgressDialog->Sync.AddError_Message_Name(GetUnicodeString(message), fs2us(path));
   return S_OK;
@@ -372,19 +391,27 @@ void SetExtractErrorMessage(Int32 opRes, Int32 encrypted, const wchar_t *fileNam
   }
 }
 
+// **************** NanaZip Modification Start ****************
+void CExtractCallbackImp::ReportExtractError(Int32 opRes, Int32 encrypted, const wchar_t *name)
+{
+  #ifndef Z7_NO_CRYPTO
+  using namespace NArchive::NExtract::NOperationResult;
+  if (BatchAttempt && (opRes == kWrongPassword ||
+      (encrypted && PasswordWasAsked && (opRes == kCRCError || opRes == kDataError))))
+    BatchAttempt->PasswordRejected = true;
+  #endif
+  UString message;
+  SetExtractErrorMessage(opRes, encrypted, name, message);
+  AddError_Message_ShowArcPath(message);
+}
+// **************** NanaZip Modification End ****************
+
 Z7_COM7F_IMF(CExtractCallbackImp::SetOperationResult(Int32 opRes, Int32 encrypted))
 {
-  switch (opRes)
-  {
-    case NArchive::NExtract::NOperationResult::kOK:
-      break;
-    default:
-    {
-      UString s;
-      SetExtractErrorMessage(opRes, encrypted, _currentFilePath, s);
-      AddError_Message_ShowArcPath(s);
-    }
-  }
+  // **************** NanaZip Modification Start ****************
+  if (opRes != NArchive::NExtract::NOperationResult::kOK)
+    ReportExtractError(opRes, encrypted, _currentFilePath);
+  // **************** NanaZip Modification End ****************
   
   _currentFilePath.Empty();
   #ifndef Z7_SFX
@@ -400,12 +427,10 @@ Z7_COM7F_IMF(CExtractCallbackImp::SetOperationResult(Int32 opRes, Int32 encrypte
 
 Z7_COM7F_IMF(CExtractCallbackImp::ReportExtractResult(Int32 opRes, Int32 encrypted, const wchar_t *name))
 {
+  // **************** NanaZip Modification Start ****************
   if (opRes != NArchive::NExtract::NOperationResult::kOK)
-  {
-    UString s;
-    SetExtractErrorMessage(opRes, encrypted, name, s);
-    AddError_Message_ShowArcPath(s);
-  }
+    ReportExtractError(opRes, encrypted, name);
+  // **************** NanaZip Modification End ****************
   return S_OK;
 }
 
@@ -629,6 +654,15 @@ HRESULT CExtractCallbackImp::OpenResult(const CCodecs *codecs, const CArchiveLin
   _currentArchivePath = name;
   _needWriteArchivePath = true;
 
+  // **************** NanaZip Modification Start ****************
+  if (BatchAttempt && IsBatchExtractResourceError(result))
+    return result;
+  #ifndef Z7_NO_CRYPTO
+  if (BatchAttempt && result == S_FALSE && (arcLink.PasswordWasAsked || PasswordWasAsked))
+    BatchAttempt->PasswordRejected = true;
+  #endif
+  // **************** NanaZip Modification End ****************
+
   UString s;
   OpenResult_GUI(s, codecs, arcLink, name, result);
   if (!s.IsEmpty())
@@ -650,7 +684,7 @@ void CExtractCallbackImp::Add_ArchiveName_Error()
 {
   if (_needWriteArchivePath)
   {
-    if (!_currentArchivePath.IsEmpty())
+    if (!BatchAttempt && !_currentArchivePath.IsEmpty())
 // **************** NanaZip Modification Start ****************
       ProgressDialog->Sync.AddContextLine(_currentArchivePath);
 // **************** NanaZip Modification End ****************
@@ -669,11 +703,14 @@ HRESULT CExtractCallbackImp::ExtractResult(HRESULT result)
   NumArchiveErrors++;
   if (result == E_ABORT
       || result == HRESULT_FROM_WIN32(ERROR_DISK_FULL)
+      // **************** NanaZip Modification Start ****************
+      || (BatchAttempt && IsBatchExtractResourceError(result))
+      // **************** NanaZip Modification End ****************
       )
     return result;
 
   Add_ArchiveName_Error();
-  if (!_currentFilePath.IsEmpty())
+  if (!BatchAttempt && !_currentFilePath.IsEmpty())
 // **************** NanaZip Modification Start ****************
     ProgressDialog->Sync.AddContextLine(_currentFilePath);
 // **************** NanaZip Modification End ****************
@@ -696,13 +733,30 @@ Z7_COM7F_IMF(CExtractCallbackImp::CryptoGetTextPassword(BSTR *password))
   if (!PasswordIsDefined)
   {
     CPasswordDialog dialog;
+    // **************** NanaZip Modification Start ****************
+    if (BatchAttempt)
+    {
+      if (g_DisableUserQuestions)
+      {
+        AddError_Message(XZipLanguage::Text(L"此归档需要密码。", L"This archive requires a password."));
+        return E_ACCESSDENIED;
+      }
+      dialog.BatchArchiveName = _currentArchivePath;
+    }
+    // **************** NanaZip Modification End ****************
     #ifndef Z7_SFX
     const bool showPassword = NExtract::Read_ShowPassword();
     dialog.ShowPassword = showPassword;
     #endif
     ProgressDialog->WaitCreating();
     if (dialog.Create(*ProgressDialog) != IDOK)
+    {
+      // **************** NanaZip Modification Start ****************
+      if (BatchAttempt)
+        BatchAttempt->SkipRequested = true;
+      // **************** NanaZip Modification End ****************
       return E_ABORT;
+    }
     Password = dialog.Password;
     PasswordIsDefined = true;
     #ifndef Z7_SFX
