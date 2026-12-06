@@ -321,23 +321,27 @@ HRESULT CThreadExtractBatch::ProcessArchive(const UString &path, const std::wstr
   for (;;)
   {
     RINOK(Sync.CheckStop())
-    std::wstring destination;
-    try
-    {
-      const std::wstring pending = folder.substr(0, folder.size() - 1) + L".partial";
-      destination = xZip::ShellMenu::AllocateDirectory(parent, pending);
-    }
-    catch (const std::system_error &error)
-    {
-      const HRESULT result = HRESULT_FROM_WIN32(error.code().value());
-      const UString message = MyFormatNew(
-          XZipLanguage::Text(L"无法为 {0} 创建解压目录。", L"Cannot create the extraction folder for {0}."), path);
-      Sync.AddError_Message_Name(HResultToMessage(result), message);
-      return result;
-    }
-
     CExtractOptions itemOptions = *Options;
-    itemOptions.OutputDir = destination.c_str();
+    std::wstring destination;
+    if (itemOptions.TestMode)
+      itemOptions.OutputDir.Empty();
+    else
+    {
+      try
+      {
+        const std::wstring pending = folder.substr(0, folder.size() - 1) + L".partial";
+        destination = xZip::ShellMenu::AllocateDirectory(parent, pending);
+      }
+      catch (const std::system_error &error)
+      {
+        const HRESULT result = HRESULT_FROM_WIN32(error.code().value());
+        const UString message = MyFormatNew(
+            XZipLanguage::Text(L"无法为 {0} 创建解压目录。", L"Cannot create the extraction folder for {0}."), path);
+        Sync.AddError_Message_Name(HResultToMessage(result), message);
+        return result;
+      }
+      itemOptions.OutputDir = destination.c_str();
+    }
     itemOptions.SmartExtract.Val = false;
     itemOptions.SmartExtract.Def = true;
     itemOptions.ElimDup.Val = false;
@@ -372,12 +376,15 @@ HRESULT CThreadExtractBatch::ProcessArchive(const UString &path, const std::wstr
 
     if (result == S_OK && callback->IsOK() && !attempt.SkipRequested && !Sync.Get_Stopped())
     {
-      const std::wstring pending = destination.substr(0, destination.size() - 1);
-      result = PublishBatchFolder(pending, parent, folder);
-      if (result != S_OK)
+      if (!destination.empty())
       {
-        Sync.AddError_Code_Name(result, pending.c_str());
-        return result;
+        const std::wstring pending = destination.substr(0, destination.size() - 1);
+        result = PublishBatchFolder(pending, parent, folder);
+        if (result != S_OK)
+        {
+          Sync.AddError_Code_Name(result, pending.c_str());
+          return result;
+        }
       }
       #ifndef Z7_NO_CRYPTO
       if (callback->PasswordWasAsked && callback->PasswordIsDefined)
@@ -404,15 +411,18 @@ HRESULT CThreadExtractBatch::ProcessArchive(const UString &path, const std::wstr
     }
 
     // Only remove the empty folder allocated for this attempt.
-    destination.pop_back();
-    if (!RemoveDir(us2fs(destination.c_str())))
+    if (!destination.empty())
     {
-      const DWORD error = GetLastError();
-      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+      destination.pop_back();
+      if (!RemoveDir(us2fs(destination.c_str())))
       {
-        UString retained = XZipLanguage::Text(L"已保留输出目录 ", L"Output folder retained ");
-        retained += destination.c_str();
-        Sync.AddContextLine(retained);
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+        {
+          UString retained = XZipLanguage::Text(L"已保留输出目录 ", L"Output folder retained ");
+          retained += destination.c_str();
+          Sync.AddContextLine(retained);
+        }
       }
     }
 
@@ -478,7 +488,9 @@ HRESULT CThreadExtractBatch::ProcessVirt()
   if (archives.empty())
   {
     if (_failed == 0)
-      Sync.AddError_Message(XZipLanguage::Text(L"未找到可分别解压的压缩包。", L"No archives were found for separate extraction."));
+      Sync.AddError_Message(Options->TestMode
+          ? XZipLanguage::Text(L"未找到可测试的压缩包。", L"No archives were found to test.")
+          : XZipLanguage::Text(L"未找到可分别解压的压缩包。", L"No archives were found for separate extraction."));
     return Complete(E_FAIL);
   }
 
@@ -486,20 +498,26 @@ HRESULT CThreadExtractBatch::ProcessVirt()
   if (ready != S_OK)
     return Complete(ready);
 
-  std::wstring parent = fs2us(Options->OutputDir).Ptr();
-  if (parent.empty())
-    parent = L".\\";
-  if (parent.back() != L'\\' && parent.back() != L'/')
-    parent += L'\\';
-  if (!CreateComplexDir(us2fs(parent.c_str())))
+  std::wstring parent;
+  std::vector<std::wstring> folders;
+  if (!Options->TestMode)
   {
-    const HRESULT result = GetLastError_noZero_HRESULT();
-    Sync.AddError_Code_Name(result, parent.c_str());
-    return Complete(result);
+    parent = fs2us(Options->OutputDir).Ptr();
+    if (parent.empty())
+      parent = L".\\";
+    if (parent.back() != L'\\' && parent.back() != L'/')
+      parent += L'\\';
+    if (!CreateComplexDir(us2fs(parent.c_str())))
+    {
+      const HRESULT result = GetLastError_noZero_HRESULT();
+      Sync.AddError_Code_Name(result, parent.c_str());
+      return Complete(result);
+    }
+    folders = xZip::ShellMenu::ComputeSeparateFolderNames(parent, archives);
   }
 
   Sync.SetBatchArchiveProgress(_failed, _total);
-  const auto folders = xZip::ShellMenu::ComputeSeparateFolderNames(parent, archives);
+  const std::wstring noFolder;
   for (size_t i = 0; i < archives.size(); ++i)
   {
     const UString path = archives[i].c_str();
@@ -514,7 +532,7 @@ HRESULT CThreadExtractBatch::ProcessVirt()
     if (fileCount != S_OK)
       return Complete(fileCount);
 
-    const HRESULT result = ProcessArchive(path, parent, folders[i]);
+    const HRESULT result = ProcessArchive(path, parent, Options->TestMode ? noFolder : folders[i]);
     if (result == E_ABORT)
       return Complete(result);
 
@@ -560,7 +578,7 @@ HRESULT ExtractBatchGUI(
   batch.CompressingMode = false;
   batch.IconID = IDI_ICON;
   batch.UseBatchDeadline(CProgressDialog::BatchProgressDeadline());
-  RINOK(batch.Create(LangString(IDS_PROGRESS_EXTRACTING), NULL))
+  RINOK(batch.Create(LangString(options.TestMode ? IDS_PROGRESS_TESTING : IDS_PROGRESS_EXTRACTING), NULL))
   messageWasDisplayed = batch.ThreadFinishedOK && batch.MessagesDisplayed;
   return batch.Result == S_OK ? batch.BatchResult : batch.Result;
 }

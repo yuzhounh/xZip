@@ -7,13 +7,12 @@
 #include <TlHelp32.h>
 
 // **************** NanaZip Modification Start ****************
-#include <bcrypt.h>
+#include <K7User.XZipSha256.h>
 #include <commctrl.h>
 #include <shellapi.h>
 #include <cstring>
 #include <K7User.XZipLanguage.h>
 #include "../../../Windows/FileIO.h"
-#pragma comment(lib, "bcrypt.lib")
 // **************** NanaZip Modification End ****************
 
 #include "../../../Common/IntToString.h"
@@ -23,6 +22,10 @@
 
 #include "../../../Windows/ProcessUtils.h"
 #include "../../../Windows/FileName.h"
+// **************** NanaZip Modification Start ****************
+#include "../../../Windows/FileDir.h"
+#include <K7User.XZipFileCommit.h>
+// **************** NanaZip Modification End ****************
 #include "../../../Windows/PropVariant.h"
 #include "../../../Windows/PropVariantConv.h"
 
@@ -427,7 +430,7 @@ public:
 
 
 // **************** NanaZip Modification Start ****************
-static const unsigned kEditDigestSize = 32;
+static constexpr unsigned kEditDigestSize = CXZipSha256::kSize;
 
 static bool ReadArchiveEditDigest(CFSTR path, Byte (&digest)[kEditDigestSize],
     CProgressSync *sync = NULL)
@@ -444,18 +447,8 @@ static bool ReadArchiveEditDigest(CFSTR path, Byte (&digest)[kEditDigestSize],
     sync->Set_FilePath(fs2us(path));
   }
 
-  struct CHashHandles
-  {
-    BCRYPT_ALG_HANDLE Algorithm = NULL;
-    BCRYPT_HASH_HANDLE Hash = NULL;
-    ~CHashHandles()
-    {
-      if (Hash) BCryptDestroyHash(Hash);
-      if (Algorithm) BCryptCloseAlgorithmProvider(Algorithm, 0);
-    }
-  } handles;
-  if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&handles.Algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0)) ||
-      !BCRYPT_SUCCESS(BCryptCreateHash(handles.Algorithm, &handles.Hash, NULL, 0, NULL, 0, 0)))
+  CXZipSha256 hash;
+  if (!hash.Begin())
     return false;
 
   Byte buffer[64 * 1024];
@@ -466,13 +459,13 @@ static bool ReadArchiveEditDigest(CFSTR path, Byte (&digest)[kEditDigestSize],
       return false;
     if (size == 0)
       break;
-    if (!BCRYPT_SUCCESS(BCryptHashData(handles.Hash, buffer, size, 0)))
+    if (!hash.Update(buffer, size))
       return false;
     completed += size;
     if (sync && sync->Set_NumBytesCur(completed) != S_OK)
       return false;
   }
-  return BCRYPT_SUCCESS(BCryptFinishHash(handles.Hash, digest, sizeof(digest), 0));
+  return hash.Finish(digest);
 }
 
 class CEditDigestThread : public CProgressThreadVirt
@@ -1417,6 +1410,10 @@ LRESULT CPanel::OnOpenItemChanged(LPARAM lParam, bool checkOnly)
 
   HRESULT result = OnOpenItemChanged(fileIndex, fs2us(tpi.FilePath), tpi.UsePassword, tpi.Password);
   RefreshListCtrl(state);
+  // **************** NanaZip Modification Start ****************
+  if (result == XZipFileCommit::kTargetChanged)
+    return kArchiveEditTargetConflict;
+  // **************** NanaZip Modification End ****************
   if (result != S_OK)
     return 0;
   return 1;

@@ -522,6 +522,19 @@ bool MyGetDiskFreeSpace(CFSTR rootPath, UInt64 &clusterSize, UInt64 &totalSize, 
 
 namespace NIO {
 
+// **************** NanaZip Modification Start ****************
+bool IsDirectoryNameSurrogate(CFSTR path)
+{
+  CInFile file;
+  FILE_ATTRIBUTE_TAG_INFO info;
+  if (!file.Open_for_ReadAttributes(path, false) ||
+      !::GetFileInformationByHandleEx(file.GetHandle(), FileAttributeTagInfo, &info, sizeof(info)))
+    return true; // An unidentifiable directory reparse point is not traversed.
+  return (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+      (info.ReparseTag == 0 || IsReparseTagNameSurrogate(info.ReparseTag));
+}
+// **************** NanaZip Modification End ****************
+
 bool GetReparseData(CFSTR path, CByteBuffer &reparseData, BY_HANDLE_FILE_INFORMATION *fileInfo)
 {
   reparseData.Free();

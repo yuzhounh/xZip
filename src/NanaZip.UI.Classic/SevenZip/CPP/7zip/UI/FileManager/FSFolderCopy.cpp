@@ -21,6 +21,7 @@
 #include "FSFolder.h"
 // **************** NanaZip Modification Start ****************
 #include <K7User.XZipFileCommit.h>
+#include <K7User.XZipLanguage.h>
 // **************** NanaZip Modification End ****************
 
 using namespace NWindows;
@@ -378,6 +379,17 @@ static HRESULT SendMessageError(IFolderOperationsExtractCallback *callback,
   return SendMessageError(callback, MultiByteToUnicodeString(message), fileName);
 }
 
+// **************** NanaZip Modification Start ****************
+static HRESULT ReportCopyConflict(IFolderOperationsExtractCallback *callback, const FString &target, HRESULT result)
+{
+  if (result != XZipFileCommit::kTargetChanged)
+    return result;
+  RINOK(SendMessageError(callback, XZipLanguage::Text(
+      L"目标文件在操作期间已更改。", L"The destination file changed during the operation."), target))
+  return E_ABORT;
+}
+// **************** NanaZip Modification End ****************
+
 static DWORD Return_LastError_or_FAIL()
 {
   DWORD errorCode = GetLastError();
@@ -415,6 +427,9 @@ static HRESULT CopyFile_Ask(
   Int32 writeAskResult;
   // **************** NanaZip Modification Start ****************
   const bool targetWasFile = NFind::DoesFileExist_Raw(destPath);
+  XZipFileCommit::CFileSnapshot originalTarget;
+  const HRESULT targetCaptured = targetWasFile
+      ? XZipFileCommit::CaptureTarget(destPath, originalTarget) : S_OK;
   // **************** NanaZip Modification End ****************
   CMyComBSTR destPathResult;
   RINOK(state.Callback->AskWrite(
@@ -434,19 +449,23 @@ static HRESULT CopyFile_Ask(
     const FString target = destPathNew;
     const bool stageOverwrite = targetWasFile && CompareFileNames(target, destPath) == 0;
     CTempFile stage;
+    XZipFileCommit::CFileSnapshot originalSource;
     if (stageOverwrite)
     {
+      RINOK(targetCaptured)
       if (state.MoveMode && !state.UseReadWriteMode)
       {
-        const HRESULT moved = XZipFileCommit::Publish(srcPath, target, true);
+        const HRESULT moved = XZipFileCommit::PublishChecked(srcPath, target, originalTarget);
         if (moved == S_OK)
         {
           state.ProgressInfo.StartPos += srcFileInfo.Size;
           return state.CallProgress();
         }
         if (moved != HRESULT_FROM_WIN32(ERROR_NOT_SAME_DEVICE))
-          return moved;
+          return ReportCopyConflict(state.Callback, target, moved);
       }
+      if (state.MoveMode)
+        RINOK(XZipFileCommit::CaptureTarget(srcPath, originalSource))
       RINOK(XZipFileCommit::ReserveSiblingFile(stage, target))
       destPathNew = stage.GetPath();
     }
@@ -508,10 +527,15 @@ static HRESULT CopyFile_Ask(
     // **************** NanaZip Modification Start ****************
     if (stageOverwrite)
     {
-      RINOK(XZipFileCommit::Publish(destPathNew, target, true))
+      const HRESULT result = XZipFileCommit::PublishChecked(destPathNew, target, originalTarget);
+      RINOK(ReportCopyConflict(state.Callback, target, result))
       stage.DisableDeleting();
-      if (state.MoveMode && !DeleteFileAlways(srcPath))
-        return GetLastError_noZero_HRESULT();
+      if (state.MoveMode)
+      {
+        RINOK(XZipFileCommit::CheckTarget(srcPath, originalSource))
+        if (!DeleteFileAlways(srcPath))
+          return GetLastError_noZero_HRESULT();
+      }
     }
     // **************** NanaZip Modification End ****************
   }
@@ -544,6 +568,50 @@ static bool IsDestChild(const FString &src, const FString &dest)
   return CompareFileNames(dest.Left(len), src) == 0;
 }
 
+// **************** NanaZip Modification Start ****************
+static HRESULT CopyDirectoryLink(CCopyState &state, const FString &source, const FString &target)
+{
+  XZipFileCommit::CFileSnapshot original;
+  RINOK(XZipFileCommit::CaptureTarget(source, original))
+  const DWORD directoryLink = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
+  if ((original.Info.dwFileAttributes & directoryLink) != directoryLink)
+    return XZipFileCommit::kTargetChanged;
+
+  if (state.MoveMode)
+  {
+    RINOK(XZipFileCommit::CheckTarget(source, original))
+    const HRESULT moved = XZipFileCommit::Publish(source, target, false);
+    if (moved != HRESULT_FROM_WIN32(ERROR_NOT_SAME_DEVICE))
+      return moved;
+  }
+
+  CByteBuffer data;
+  if (!NIO::GetReparseData(source, data))
+    return GetLastError_noZero_HRESULT();
+  CReparseAttr reparse;
+  if (!reparse.Parse(data, data.Size()) || (!reparse.IsMountPoint() && !reparse.IsSymLink_Win()))
+    return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+  RINOK(XZipFileCommit::CheckTarget(source, original))
+  if (!CreateDir(target))
+    return GetLastError_noZero_HRESULT();
+
+  if (!NIO::SetReparseData(target, true, data, (DWORD)data.Size()))
+  {
+    const HRESULT result = GetLastError_noZero_HRESULT();
+    RemoveDir(target);
+    return result;
+  }
+
+  if (state.MoveMode)
+  {
+    RINOK(XZipFileCommit::CheckTarget(source, original))
+    if (!RemoveDir(source))
+      return GetLastError_noZero_HRESULT();
+  }
+  return S_OK;
+}
+// **************** NanaZip Modification End ****************
+
 static HRESULT CopyFolder(
     CCopyState &state,
     const FString &srcPath,   // without TAIL separator
@@ -561,10 +629,38 @@ static HRESULT CopyFolder(
     return E_ABORT;
   }
 
+  // **************** NanaZip Modification Start ****************
+  const DWORD sourceAttributes = NFind::GetFileAttrib(srcPath);
+  if (sourceAttributes == INVALID_FILE_ATTRIBUTES)
+    return GetLastError_noZero_HRESULT();
+  if ((sourceAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+    return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+  if ((sourceAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && NIO::IsDirectoryNameSurrogate(srcPath))
+  {
+    const HRESULT result = CopyDirectoryLink(state, srcPath, destPath);
+    if (result != S_OK)
+      RINOK(SendMessageError(state.Callback, XZipLanguage::Text(
+          L"无法保留目录链接。", L"Cannot preserve the directory link."), srcPath))
+    return result;
+  }
+
+  const DWORD targetAttributes = NFind::GetFileAttrib(destPath);
+  if (targetAttributes != INVALID_FILE_ATTRIBUTES &&
+      (targetAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && NIO::IsDirectoryNameSurrogate(destPath))
+  {
+    RINOK(SendMessageError(state.Callback, XZipLanguage::Text(
+        L"目标是目录链接，无法合并目录。", L"Cannot merge a directory into a directory link."), destPath))
+    return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+  }
+  // **************** NanaZip Modification End ****************
+
   if (state.MoveMode)
   {
     if (state.MoveFile_Sys(srcPath, destPath))
       return S_OK;
+    // **************** NanaZip Modification Start ****************
+    RINOK(state.ProgressInfo.ProgressResult)
+    // **************** NanaZip Modification End ****************
 
     // MSDN: MoveFile() fails for dirs on different volumes.
   }
@@ -584,8 +680,11 @@ static HRESULT CopyFolder(
     bool found;
     if (!enumerator.Next(fi, found))
     {
-      SendLastErrorMessage(state.Callback, srcPath);
-      return S_OK;
+      // **************** NanaZip Modification Start ****************
+      const HRESULT result = GetLastError_noZero_HRESULT();
+      RINOK(SendLastErrorMessage(state.Callback, srcPath))
+      return result;
+      // **************** NanaZip Modification End ****************
     }
     if (!found)
       break;

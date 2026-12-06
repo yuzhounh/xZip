@@ -1,10 +1,12 @@
 ﻿// PanelSplitFile.cpp
 
 #include "StdAfx.h"
+#include "../../../Common/MyWindows.h"
 #include <K7User.XZipLanguage.h>
 
 // **************** NanaZip Modification Start ****************
 #include <cstring>
+#include <K7User.XZipSha256.h>
 #include "../../../../C/CpuArch.h"
 #include "../../../Common/StringToInt.h"
 // **************** NanaZip Modification End ****************
@@ -100,20 +102,37 @@ static const UInt32 kBufSize = (1 << 20);
 static const wchar_t kSplitInfoSuffix[] = L".xzip-split";
 static const wchar_t kSplitPartialSuffix[] = L".partial";
 static const unsigned kMaxSplitPartialAttempt = 999;
-// Eight signature/version bytes followed by the volume count and byte count in little endian.
-static const Byte kSplitInfoSignature[] = { 'x', 'Z', 'i', 'p', 'S', 'P', 'L', 2 };
+// All versions start with the signature, part count and total byte count.
+// Version 3 adds a byte count and SHA-256 for each part before the completion byte.
+static const Byte kSplitVersionWithDigests = 3;
+static const Byte kSplitInfoSignature[] = { 'x', 'Z', 'i', 'p', 'S', 'P', 'L', kSplitVersionWithDigests };
 static const unsigned kSplitInfoSize = sizeof(kSplitInfoSignature) + 2 * sizeof(UInt64);
+static const unsigned kSplitVolumeSize = sizeof(UInt64) + CXZipSha256::kSize;
 
 struct CSplitInfo
 {
   UInt64 NumVolumes;
   UInt64 TotalSize;
   bool Complete;
+  bool HasDigests;
 };
 
-static HRESULT ReadSplitInfo(const FString &path, CSplitInfo &info)
+struct CSplitVolumeInfo
 {
-  NIO::CInFile file;
+  UInt64 Size;
+  Byte Digest[CXZipSha256::kSize];
+};
+
+static HRESULT ReadSplitBytes(NIO::CInFile &file, void *data, UInt32 size)
+{
+  UInt32 readSize;
+  if (!file.Read(data, size, readSize))
+    return GetLastError_noZero_HRESULT();
+  return readSize == size ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+}
+
+static HRESULT ReadSplitInfo(NIO::CInFile &file, const FString &path, CSplitInfo &info)
+{
   if (!file.Open(path))
   {
     const DWORD error = GetLastError();
@@ -122,28 +141,72 @@ static HRESULT ReadSplitInfo(const FString &path, CSplitInfo &info)
     return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
   }
 
-  alignas(UInt64) Byte data[kSplitInfoSize + 2];
-  UInt32 readSize;
-  if (!file.Read(data, sizeof(data), readSize))
-    return GetLastError_noZero_HRESULT();
-  if (readSize < kSplitInfoSize ||
-      std::memcmp(data, kSplitInfoSignature, sizeof(kSplitInfoSignature) - 1) != 0)
-    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-
-  const Byte version = data[sizeof(kSplitInfoSignature) - 1];
-  if (version == 1 && readSize == kSplitInfoSize)
-    info.Complete = true;
-  else if (version == 2 && readSize == kSplitInfoSize)
-    info.Complete = false;
-  else if (version == 2 && readSize == kSplitInfoSize + 1 && data[kSplitInfoSize] == 1)
-    info.Complete = true;
-  else
+  alignas(UInt64) Byte data[kSplitInfoSize];
+  RINOK(ReadSplitBytes(file, data, sizeof(data)))
+  if (std::memcmp(data, kSplitInfoSignature, sizeof(kSplitInfoSignature) - 1) != 0)
     return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 
   info.NumVolumes = GetUi64(data + sizeof(kSplitInfoSignature));
   info.TotalSize = GetUi64(data + sizeof(kSplitInfoSignature) + sizeof(UInt64));
   if (info.NumVolumes < 2 || info.TotalSize < info.NumVolumes)
     return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+
+  UInt64 length;
+  if (!file.GetLength(length))
+    return GetLastError_noZero_HRESULT();
+
+  const Byte version = data[sizeof(kSplitInfoSignature) - 1];
+  info.Complete = false;
+  info.HasDigests = version == kSplitVersionWithDigests;
+  if (version == 1 && length == kSplitInfoSize)
+  {
+    info.Complete = true;
+    return S_OK;
+  }
+
+  UInt64 completeLength = kSplitInfoSize + 1;
+  if (info.HasDigests)
+  {
+    const UInt64 maxFileSize = ((UInt64)1 << 63) - 1;
+    if (info.NumVolumes > (maxFileSize - completeLength) / kSplitVolumeSize)
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    completeLength += info.NumVolumes * kSplitVolumeSize;
+  }
+  else if (version != 2)
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+
+  if (length < kSplitInfoSize || length > completeLength)
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+  if (length != completeLength)
+    return S_OK;
+
+  UInt64 position;
+  if (!file.Seek(completeLength - 1, position))
+    return GetLastError_noZero_HRESULT();
+  Byte complete;
+  RINOK(ReadSplitBytes(file, &complete, 1))
+  if (complete != 1)
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+  if (info.HasDigests && !file.Seek(kSplitInfoSize, position))
+    return GetLastError_noZero_HRESULT();
+  info.Complete = true;
+  return S_OK;
+}
+
+static HRESULT WriteSplitVolumeInfo(NIO::COutFile &file, const CSplitVolumeInfo &volume)
+{
+  alignas(UInt64) Byte data[kSplitVolumeSize];
+  SetUi64(data, volume.Size);
+  std::memcpy(data + sizeof(UInt64), volume.Digest, sizeof(volume.Digest));
+  return file.WriteFull(data, sizeof(data)) ? S_OK : GetLastError_noZero_HRESULT();
+}
+
+static HRESULT ReadSplitVolumeInfo(NIO::CInFile &file, CSplitVolumeInfo &volume)
+{
+  alignas(UInt64) Byte data[kSplitVolumeSize];
+  RINOK(ReadSplitBytes(file, data, sizeof(data)))
+  volume.Size = GetUi64(data);
+  std::memcpy(volume.Digest, data + sizeof(UInt64), sizeof(volume.Digest));
   return S_OK;
 }
 
@@ -213,6 +276,7 @@ HRESULT CThreadSplit::ProcessVirt()
   UInt64 lastUpdate = 0;
   UInt64 numFiles = 0;
   unsigned volIndex = 0;
+  CXZipSha256 hash;
 
   // Own the record before publishing any volume. Only this writer can complete it.
   FString conflictPath;
@@ -299,6 +363,11 @@ HRESULT CThreadSplit::ProcessVirt()
       }
     } partial = { *this, partialPath };
 
+    if (!hash.Begin())
+    {
+      AddErrorPath(partialPath);
+      return E_FAIL;
+    }
     UInt64 written = 0;
     while (written < expectedSize)
     {
@@ -314,6 +383,8 @@ HRESULT CThreadSplit::ProcessVirt()
         return GetLastError_noZero_HRESULT();
       if (writeSize != readSize)
         return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+      if (!hash.Update((Byte *)(void *)buffer, writeSize))
+        return E_FAIL;
       written += writeSize;
       pos += writeSize;
       if (pos - lastUpdate >= ((UInt32)1 << 22))
@@ -326,6 +397,16 @@ HRESULT CThreadSplit::ProcessVirt()
     if (!out.Close())
       return GetLastError_noZero_HRESULT();
     RINOK(Sync.CheckStop());
+    CSplitVolumeInfo volume = {};
+    volume.Size = written;
+    if (!hash.Finish(volume.Digest))
+      return E_FAIL;
+    const HRESULT recorded = WriteSplitVolumeInfo(infoFile, volume);
+    if (recorded != S_OK)
+    {
+      AddErrorPath(infoPath);
+      return recorded;
+    }
     if (!MyMoveFile(partialPath, finalPath))
     {
       const HRESULT result = GetLastError_noZero_HRESULT();
@@ -466,6 +547,11 @@ public:
   FStringVector Names;
   FString OutputPath;
   UInt64 TotalSize;
+  // **************** NanaZip Modification Start ****************
+  NIO::CInFile SplitRecord;
+  FString SplitRecordPath;
+  bool VerifyDigests = false;
+  // **************** NanaZip Modification End ****************
 };
 
 HRESULT CThreadCombine::ProcessVirt()
@@ -514,6 +600,7 @@ HRESULT CThreadCombine::ProcessVirt()
 
   Byte *buffer = (Byte *)(void *)bufferObject;
   UInt64 pos = 0;
+  CXZipSha256 hash;
   FOR_VECTOR (i, Names)
   {
     NIO::CInFile inFile;
@@ -527,6 +614,24 @@ HRESULT CThreadCombine::ProcessVirt()
       return res;
     }
     sync.Set_FilePath(fs2us(nextName));
+    // **************** NanaZip Modification Start ****************
+    UInt64 volumeSize = 0;
+    CSplitVolumeInfo expected = {};
+    if (VerifyDigests)
+    {
+      const HRESULT read = ReadSplitVolumeInfo(SplitRecord, expected);
+      if (read != S_OK || expected.Size == 0 || expected.Size > TotalSize - pos)
+      {
+        AddErrorPath(SplitRecordPath);
+        return read != S_OK ? read : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      }
+      if (!hash.Begin())
+      {
+        AddErrorPath(nextName);
+        return E_FAIL;
+      }
+    }
+    // **************** NanaZip Modification End ****************
     for (;;)
     {
       UInt32 processedSize;
@@ -541,11 +646,17 @@ HRESULT CThreadCombine::ProcessVirt()
       if (processedSize == 0)
         break;
       // **************** NanaZip Modification Start ****************
-      if (processedSize > TotalSize - pos)
+      if (processedSize > TotalSize - pos || (VerifyDigests && processedSize > expected.Size - volumeSize))
       {
         AddErrorPath(nextName);
         return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
       }
+      if (VerifyDigests && !hash.Update(buffer, processedSize))
+      {
+        AddErrorPath(nextName);
+        return E_FAIL;
+      }
+      volumeSize += processedSize;
       // **************** NanaZip Modification End ****************
       UInt32 needSize = processedSize;
       if (!outFile.Write(buffer, needSize, processedSize))
@@ -561,6 +672,18 @@ HRESULT CThreadCombine::ProcessVirt()
       pos += processedSize;
       RINOK(sync.Set_NumBytesCur(pos));
     }
+    // **************** NanaZip Modification Start ****************
+    if (VerifyDigests)
+    {
+      Byte digest[CXZipSha256::kSize];
+      if (volumeSize != expected.Size || !hash.Finish(digest) ||
+          std::memcmp(digest, expected.Digest, sizeof(digest)) != 0)
+      {
+        AddErrorPath(nextName);
+        return HRESULT_FROM_WIN32(ERROR_CRC);
+      }
+    }
+    // **************** NanaZip Modification End ****************
   }
   // **************** NanaZip Modification Start ****************
   if (pos != TotalSize)
@@ -794,7 +917,7 @@ void CApp::Combine()
   if (base.Back() == L'.')
   {
     infoPath = us2fs(srcPath + base.Left(base.Len() - 1) + kSplitInfoSuffix);
-    const HRESULT result = ReadSplitInfo(infoPath, splitInfo);
+    const HRESULT result = ReadSplitInfo(combiner.SplitRecord, infoPath, splitInfo);
     if (FAILED(result))
     {
       UString message = XZipLanguage::Text(L"无法读取分卷记录。", L"Cannot read the split record.");
@@ -806,6 +929,10 @@ void CApp::Combine()
     if (result == S_OK)
     {
       hasSplitInfo = true;
+      combiner.VerifyDigests = splitInfo.HasDigests;
+      combiner.SplitRecordPath = infoPath;
+      if (!combiner.VerifyDigests)
+        combiner.SplitRecord.Close();
       CVolSeqName sequence;
       sequence.SetNumDigits(splitInfo.NumVolumes);
       numDigits = sequence.ChangedPart.Len();
@@ -907,6 +1034,15 @@ void CApp::Combine()
   }
 
   UString info;
+  // **************** NanaZip Modification Start ****************
+  if (!hasSplitInfo)
+  {
+    info = XZipLanguage::Text(
+        L"缺少分卷记录，无法核对末卷或内容。确定后按编号合并。",
+        L"No split record. The final part and contents cannot be verified. Select OK to combine by part number.");
+    info.Add_LF();
+  }
+  // **************** NanaZip Modification End ****************
   AddValuePair2(info, IDS_PROP_FILES, combiner.Names.Size(), combiner.TotalSize);
 
   info.Add_LF();

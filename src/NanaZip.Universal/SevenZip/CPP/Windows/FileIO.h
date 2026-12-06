@@ -293,12 +293,13 @@ public:
 
   #ifndef UNDER_CE
 
-  bool Open_for_ReadAttributes(CFSTR fileName)
+  // **************** NanaZip Modification Start ****************
+  bool Open_for_ReadAttributes(CFSTR fileName, bool followLink = true)
   {
     return Create(fileName, FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         OPEN_EXISTING,
-        FILE_FLAG_BACKUP_SEMANTICS);
+        FILE_FLAG_BACKUP_SEMANTICS | (followLink ? 0 : FILE_FLAG_OPEN_REPARSE_POINT));
     // we must use (FILE_FLAG_BACKUP_SEMANTICS) to open handle of directory.
   }
 
@@ -309,6 +310,7 @@ public:
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
     // we must use (FILE_FLAG_BACKUP_SEMANTICS) to open handle of directory.
   }
+  // **************** NanaZip Modification End ****************
 
   bool OpenReparse(CFSTR fileName)
   {

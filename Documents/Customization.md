@@ -7,8 +7,15 @@ When updating a file archive, xZip publishes the completed replacement at the
 original path. An update built on another volume is copied into a sibling
 temporary file before publication. Ordinary file-manager overwrites and
 regular-file extraction overwrites likewise keep the existing destination
-until the replacement is ready. Extraction requires a successful member
-result before publishing an overwrite.
+until the replacement is ready. Before replacing the destination, xZip
+rechecks its file identity, size, and modification metadata. A changed
+destination keeps its current contents. Extraction requires a successful
+member result before publishing an overwrite.
+
+Directory copies and cross-volume moves handle a junction or Windows
+directory symlink as a link. If the destination cannot store the link, xZip
+reports the failure and keeps the source. Flat directory listings show the
+link itself and skip its target.
 
 Separate compression shares one native progress window and reports success,
 failure, and unprocessed counts. Items with independent errors leave the
@@ -42,8 +49,9 @@ copy on disk and show its location.
 Automatic refresh groups successive change notifications for filesystem lists
 with at least 4,096 rows. Ordinary directory views with standard icons reuse
 existing rows and remap them to the new item indices. New and removed files
-change only their own rows. An automatic read error is shown once, and the
-panel retries on a later timer tick.
+change only their own rows. An automatic read error is shown once. The panel
+keeps retrying with an increasing delay, capped at 30 seconds, even when no new
+directory notification arrives.
 <!-- **************** NanaZip Modification End **************** -->
 
 <!-- **************** NanaZip Modification Start **************** -->
@@ -64,7 +72,9 @@ Empty output folders created for failed or skipped attempts are removed. Partial
 output with files is kept and its location is reported.
 
 Directory naming remembers the next suffix for each proposed folder name.
-Actual directory creation still checks for concurrent collisions.
+Actual directory creation still checks for concurrent collisions. Batch test
+mode (`t -sbe`) verifies archives without creating or publishing output
+directories.
 <!-- **************** NanaZip Modification End **************** -->
 
 <!-- **************** NanaZip Modification Start **************** -->
@@ -72,15 +82,18 @@ Actual directory creation still checks for concurrent collisions.
 
 The File Manager writes a `name.xzip-split` record before finalizing the first
 numbered part. Keep it with the numbered parts when moving a new split set. The
-record gives Combine the expected part count and original byte size, so it can
-report a missing final part or a size mismatch before creating an output file.
-New records become complete only after publishing every part. Splitting checks
-the destination for existing numbered parts before creating any new ones.
+version 3 record stores the part count, original byte size, and the length and
+SHA-256 of each part. Splitting and combining calculate the hashes while
+streaming the data. A mismatch stops the operation before the final output is
+published. The record becomes complete after all parts are published.
+Splitting checks the destination for existing numbered parts before writing.
 
-Existing sets without a record still combine by their numbered filenames.
-Combine reports an unfinished `.partial` part from the same set when its
-numbered part is missing. A complete numbered part takes precedence over an
-older partial for that number. Legacy sets require all parts to be present.
+Combine accepts version 1 and 2 records and checks the known count and total
+size. Existing sets without a record still combine by their numbered filenames
+after the output confirmation explains that the final part and contents cannot
+be verified. An unfinished `.partial` with no numbered counterpart prevents a
+merge. A finished numbered part takes precedence over an older partial for that
+number.
 
 <!-- **************** NanaZip Modification End **************** -->
 
@@ -339,6 +352,11 @@ Only run the following when compilation/packaging is explicitly requested:
 Preparation extracts into a new `Output/Builds/Preparation ...` directory and
 copies only the required x64 runtime files and license into `Output/UpstreamPackage`.
 Subsequent builds reuse that directory, or accept `-RuntimeDirectory <directory>`.
+For a validation build that uses a different official NanaZip runtime, pass
+`-ValidationDirectory`, the explicit `-RuntimeDirectory`, and the expected PE
+version via `-ValidationRuntimeVersion`. The build checks every required x64
+runtime binary against that version and stages the validation payload under
+the supplied directory.
 No checksum/count comparisons or automatic cleanup are added. The source of the
 portable runtime is the [pinned official release](https://github.com/M2Team/NanaZip/releases/tag/7.0.1882.0).
 
@@ -354,9 +372,11 @@ DLLs are taken exclusively from the pinned official runtime input; local output
 is used only for the three customized native UI/shell binaries.
 
 `-Install` checks for running installed xZip operations, uses a silent installer
-with a stage-specific log and checks its process exit code. A required system
-restart is reported separately; applications are not forcibly closed and the
-system is not automatically restarted. The desktop shortcut is requested.
+with a stage-specific log, and checks its process exit code. The installer also
+checks its destination before replacing program files. It stops at the
+preparation page if a running process has loaded a file from the installation
+and reports that condition to silent callers. The desktop shortcut is
+requested by `-Install`.
 `-GenerateAssets` is only needed after changing SVG sources. The old `-BuildOnly`,
 `-SkipClassic`, signing-certificate and package-identity instructions below no longer
 describe this entry point.

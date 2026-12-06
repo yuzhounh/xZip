@@ -1208,8 +1208,12 @@ HRESULT UpdateArchive(
   }
 
   CArchiveLink arcLink;
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  XZipFileCommit::CFileSnapshot originalArchive;
+  #endif
+  // **************** NanaZip Modification End ****************
 
-  
   if (needSetPath)
   {
     if (!options.InitFormatIndex(codecs, types, cmdArcPath2) ||
@@ -1304,6 +1308,20 @@ HRESULT UpdateArchive(
 
       RINOK(callback->StartOpenArchive(arcPath))
 
+      // **************** NanaZip Modification Start ****************
+      #ifdef _WIN32
+      if (!options.StdOutMode && options.UpdateArchiveItself)
+      {
+        const HRESULT captured = XZipFileCommit::CaptureTarget(us2fs(arcPath), originalArchive);
+        if (captured != S_OK)
+        {
+          errorInfo.Message = "Cannot identify the destination archive";
+          errorInfo.FileNames.Add(us2fs(arcPath));
+          return captured;
+        }
+      }
+      #endif
+      // **************** NanaZip Modification End ****************
       HRESULT result = arcLink.Open_Strict(op, openCallback);
 
       if (result == E_ABORT)
@@ -1633,11 +1651,7 @@ HRESULT UpdateArchive(
   multiStreams.DisableDeletion();
   RINOK(multiStreams.Destruct())
 
-  // here we disable deleting of temp archives.
-  // note: archive moving can fail, or it can be interrupted,
-  // if we move new temp update from another volume.
-  // And we still want to keep temp archive in that case,
-  // because we will have deleted original archive.
+  // Keep completed temporary archives if publishing fails or is interrupted.
   tempFiles.NeedDeleteFiles = false;
   // tempFiles.Paths.Clear();
 
@@ -1663,7 +1677,8 @@ HRESULT UpdateArchive(
       HRESULT publishResult;
       #ifdef _WIN32
       if (thereIsInArchive)
-        publishResult = XZipFileCommit::ReplaceFrom(tempPath, us2fs(arcPath), XZipArchiveCopyProgress, &prox);
+        publishResult = XZipFileCommit::ReplaceFrom(
+            tempPath, us2fs(arcPath), XZipArchiveCopyProgress, &prox, &originalArchive);
       else
       #endif
       {
@@ -1680,6 +1695,10 @@ HRESULT UpdateArchive(
             ? HRESULT_CODE(publishResult) : ERROR_GEN_FAILURE;
         // **************** NanaZip Modification End ****************
         errorInfo.Message = "cannot move the file";
+        #ifdef _WIN32
+        if (publishResult == XZipFileCommit::kTargetChanged)
+          errorInfo.Message = "The destination archive changed during the operation";
+        #endif
         if (errorInfo.SystemError == ERROR_INVALID_PARAMETER)
         {
           if (totalArcSize > (UInt32)(Int32)-1)

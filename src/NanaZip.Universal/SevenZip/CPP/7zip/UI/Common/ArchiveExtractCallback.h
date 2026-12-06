@@ -12,6 +12,8 @@
 // **************** NanaZip Modification Start ****************
 #ifdef _WIN32
 #include "../../../Windows/FileDir.h"
+#include "../../../Windows/FileName.h"
+#include <K7User.XZipFileCommit.h>
 #endif
 // **************** NanaZip Modification End ****************
 #include "../../Common/FileStreams.h"
@@ -424,6 +426,7 @@ private:
 // **************** NanaZip Modification Start ****************
   #ifdef _WIN32
   FString _overwriteTarget;
+  XZipFileCommit::CFileSnapshot _overwriteOriginal;
   NWindows::NFile::NDir::CTempFile _overwriteStage;
   bool _overwriteStageOpened = false;
   #endif

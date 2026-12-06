@@ -43,6 +43,8 @@ void CPanel::ReleaseFolder()
   ClearFileList();
   _autoRefreshFirstTick = 0;
   _autoRefreshLastTick = 0;
+  _autoRefreshRetryTick = 0;
+  _autoRefreshRetryDelay = 0;
   _autoRefreshErrorReported = false;
   // **************** NanaZip Modification End ****************
 

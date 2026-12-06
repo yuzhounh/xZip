@@ -49,7 +49,6 @@ WizardStyle=modern
 ; **************** NanaZip Modification Start ****************
 ; Require the user to exit xZip rather than forcibly closing it.
 CloseApplications=no
-CloseApplicationsFilter={#MyAppExeName}
 ; **************** NanaZip Modification End ****************
 RestartApplications=no
 ; **************** NanaZip Modification Start ****************
@@ -73,6 +72,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; **************** NanaZip Modification Start ****************
+Source: "..\scripts\get-install-occupancy.ps1"; Flags: dontcopy
+; **************** NanaZip Modification End ****************
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -137,3 +139,48 @@ Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: no
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-AppxPackage -Name 'xZip.ShellExtension' | Remove-AppxPackage"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveSparsePackage"; MinVersion: 10.0.22000
 ; **************** NanaZip Modification End ****************
+
+[Code]
+{ **************** NanaZip Modification Start **************** }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  InstallRoot, CheckScript, PowerShell, Params: String;
+  ExitCode: Integer;
+begin
+  Result := '';
+  InstallRoot := AddBackslash(ExpandConstant('{app}'));
+  if not (FileExists(InstallRoot + '{#MyAppExeName}') or
+          FileExists(InstallRoot + 'NanaZip.Universal.Windows.exe') or
+          FileExists(InstallRoot + 'NanaZip.Universal.Console.exe') or
+          FileExists(InstallRoot + 'NanaZip.ShellExtension.dll')) then
+    Exit;
+
+  CheckScript := ExpandConstant('{tmp}\get-install-occupancy.ps1');
+  try
+    if not FileExists(CheckScript) then
+      ExtractTemporaryFile('get-install-occupancy.ps1');
+  except
+    Log(GetExceptionMessage);
+    Result := 'Setup could not prepare the xZip usage check.';
+    Exit;
+  end;
+
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    CheckScript + '" -InstallRoot "' + InstallRoot + '." -CheckOnly';
+  PowerShell := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe');
+  if not FileExists(PowerShell) then
+    PowerShell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if not Exec(PowerShell, Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+  begin
+    Log('Unable to launch the xZip usage check. Windows error ' + IntToStr(ExitCode));
+    Result := 'Setup could not check whether xZip files are in use.';
+  end
+  else if ExitCode = 10 then
+    Result := 'xZip files in the destination are in use. Close xZip. If File Explorer still holds the xZip menu, restart File Explorer before retrying.'
+  else if ExitCode <> 0 then
+  begin
+    Log('The xZip usage check returned ' + IntToStr(ExitCode));
+    Result := 'Setup could not check whether xZip files are in use.';
+  end;
+end;
+{ **************** NanaZip Modification End **************** }

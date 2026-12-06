@@ -1,7 +1,11 @@
 # **************** NanaZip Modification Start ****************
-param([Parameter(Mandatory)][string]$InstallRoot)
+param(
+    [Parameter(Mandatory)][string]$InstallRoot,
+    [switch]$CheckOnly
+)
 $prefix = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\'
-$session = (Get-Process -Id $PID).SessionId
+$session = (Get-Process -Id $PID -ErrorAction Stop).SessionId
+$occupied = $false
 foreach ($process in Get-Process -Name xZip,NanaZip.Universal.Windows,NanaZip.Universal.Console,explorer,dllhost -ErrorAction SilentlyContinue) {
     if ($process.SessionId -ne $session) { continue }
     $file = $process.Path
@@ -14,6 +18,13 @@ foreach ($process in Get-Process -Name xZip,NanaZip.Universal.Windows,NanaZip.Un
             $file = $null
         }
     }
-    if ($file) { '{0} (PID {1}) uses {2}' -f $process.ProcessName, $process.Id, $file }
+    if ($file) {
+        $occupied = $true
+        if (!$CheckOnly) { '{0} (PID {1}) uses {2}' -f $process.ProcessName, $process.Id, $file }
+    }
+}
+if ($CheckOnly) {
+    if ($occupied) { exit 10 }
+    exit 0
 }
 # **************** NanaZip Modification End ****************

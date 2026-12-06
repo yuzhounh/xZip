@@ -5,7 +5,8 @@ param(
     [string]$ValidationDirectory,
     [ValidateSet("Local", "None")]
     # **************** NanaZip Modification Start ****************
-    [string]$ShellIdentityMode = "None"
+    [string]$ShellIdentityMode = "None",
+    [version]$ValidationRuntimeVersion
     # **************** NanaZip Modification End ****************
 )
 
@@ -16,6 +17,9 @@ Set-Location -LiteralPath $projectRoot
 . (Join-Path $PSScriptRoot 'runtime-validation.ps1')
 if ($ValidationDirectory -and ($Install -or $ShellIdentityMode -ne 'None')) {
     throw 'Validation builds use the existing traditional menu and are not installed.'
+}
+if ($ValidationRuntimeVersion -and (-not $ValidationDirectory -or -not $RuntimeDirectory)) {
+    throw 'ValidationRuntimeVersion requires both ValidationDirectory and RuntimeDirectory.'
 }
 
 # Discover Visual Studio installation via vswhere, with existing fallback.
@@ -75,7 +79,12 @@ $resolvedRuntimeDir = (Resolve-Path -LiteralPath $RuntimeDirectory).Path
 
 Write-Host "Using runtime directory: $resolvedRuntimeDir" -ForegroundColor Cyan
 
-Assert-XZipRuntime -Directory $resolvedRuntimeDir -ExpectedVersion $versionProps.Project.PropertyGroup.NanaZipUpstreamVersion
+$expectedRuntimeVersion = if ($ValidationRuntimeVersion) {
+    $ValidationRuntimeVersion
+} else {
+    $versionProps.Project.PropertyGroup.NanaZipUpstreamVersion
+}
+Assert-XZipRuntime -Directory $resolvedRuntimeDir -ExpectedVersion $expectedRuntimeVersion
 
 # Signing requirements are checked before any compilation or output creation.
 if ($ShellIdentityMode -eq "Local") {

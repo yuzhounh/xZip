@@ -138,6 +138,19 @@ HRESULT CFSFolder::Init(const FString &path /* , IFolderFolder *parentFolder */)
 }
 
 
+// **************** NanaZip Modification Start ****************
+static bool ShouldTraverseDirectory(const NFind::CFileInfoBase &info, CFSTR path)
+{
+  #ifdef _WIN32
+  return !info.IsOsSymLink() || !NIO::IsDirectoryNameSurrogate(path);
+  #else
+  UNUSED_VAR(info)
+  UNUSED_VAR(path)
+  return true;
+  #endif
+}
+// **************** NanaZip Modification End ****************
+
 HRESULT CFsFolderStat::Enumerate()
 {
   if (Progress)
@@ -149,15 +162,23 @@ HRESULT CFsFolderStat::Enumerate()
   CEnumerator enumerator;
   enumerator.SetDirPrefix(Path);
   CDirEntry fi;
-  while (enumerator.Next(fi))
+  // **************** NanaZip Modification Start ****************
+  for (;;)
   {
+    bool found;
+    if (!enumerator.Next(fi, found))
+      return GetLastError_noZero_HRESULT();
+    if (!found)
+      break;
     if (fi.IsDir())
     {
       NumFolders++;
       Path.DeleteFrom(len);
       Path += fi.Name;
-      RINOK(Enumerate());
+      if (ShouldTraverseDirectory(fi, Path))
+        RINOK(Enumerate())
     }
+    // **************** NanaZip Modification End ****************
     else
     {
       NumFiles++;
@@ -237,7 +258,7 @@ HRESULT CFSFolder::LoadSubItems(int dirItem, const FString &relPrefix,
       if (fi.IsDir())
       {
         fi.Size = 0;
-        if (_flatMode)
+        if (_flatMode && ShouldTraverseDirectory(fi, directory + fi.Name))
           folders.Add(relPrefix + fi.Name + FCHAR_PATH_SEPARATOR);
       }
 // **************** NanaZip Modification End ****************
@@ -1089,7 +1110,10 @@ HRESULT CFSFolder::GetItemsFullSize(const UInt32 *indices, UInt32 numItems, CFsF
     {
       stat.Path = _path;
       stat.Path += GetRelPath(fi);
-      RINOK(stat.Enumerate());
+      // **************** NanaZip Modification Start ****************
+      if (ShouldTraverseDirectory(fi, stat.Path))
+        RINOK(stat.Enumerate())
+      // **************** NanaZip Modification End ****************
       stat.NumFolders++;
     }
     else

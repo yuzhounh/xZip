@@ -1267,7 +1267,13 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
   {
     if (_overwriteMode == NExtract::NOverwriteMode::kSkip)
       return S_OK;
-    
+
+    // **************** NanaZip Modification Start ****************
+    #ifdef _WIN32
+    const HRESULT targetCaptured = stageOverwrite && !fileInfo.IsDir()
+        ? XZipFileCommit::CaptureTarget(fullProcessedPath, _overwriteOriginal) : S_OK;
+    #endif
+    // **************** NanaZip Modification End ****************
     if (_overwriteMode == NExtract::NOverwriteMode::kAsk)
     {
       const int slashPos = fullProcessedPath.ReverseFind_PathSepar();
@@ -1346,14 +1352,17 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
       }
       else // fileInfo is not Dir
       {
+        // **************** NanaZip Modification Start ****************
+        #ifdef _WIN32
+        if (stageOverwrite)
+        {
+          RINOK(targetCaptured)
+          _overwriteTarget = fullProcessedPath;
+        }
+        else
+        #endif
+        // **************** NanaZip Modification End ****************
         if (NFind::DoesFileExist_Raw(fullProcessedPath))
-// **************** NanaZip Modification Start ****************
-          #ifdef _WIN32
-          if (stageOverwrite)
-            _overwriteTarget = fullProcessedPath;
-          else
-          #endif
-// **************** NanaZip Modification End ****************
           if (!DeleteFileAlways(fullProcessedPath))
             if (GetLastError() != ERROR_FILE_NOT_FOUND) // check it in linux
             {
@@ -1614,7 +1623,20 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   }
   #endif
 // **************** NanaZip Modification End ****************
-  if (!_outFileStreamSpec->Create_ALWAYS_or_Open_ALWAYS(fullProcessedPath, !_isSplit))
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  const bool createNew = !_isSplit && _overwriteTarget.IsEmpty()
+      #ifdef SUPPORT_ALT_STREAMS
+      && !_item.IsAltStream
+      #endif
+      ;
+  const bool opened = createNew ? _outFileStreamSpec->Create_NEW(fullProcessedPath)
+      : _outFileStreamSpec->Create_ALWAYS_or_Open_ALWAYS(fullProcessedPath, !_isSplit);
+  #else
+  const bool opened = _outFileStreamSpec->Create_ALWAYS_or_Open_ALWAYS(fullProcessedPath, !_isSplit);
+  #endif
+  // **************** NanaZip Modification End ****************
+  if (!opened)
   {
     // if (::GetLastError() != ERROR_FILE_EXISTS || !isSplit)
     {
@@ -2947,10 +2969,12 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
     _overwriteStageOpened = false;
     if (opRes == NArchive::NExtract::NOperationResult::kOK)
     {
-      const HRESULT result = XZipFileCommit::Publish(_overwriteStage.GetPath(), _overwriteTarget, true);
+      const HRESULT result = XZipFileCommit::PublishChecked(
+          _overwriteStage.GetPath(), _overwriteTarget, _overwriteOriginal);
       if (result != S_OK)
       {
-        RINOK(SendMessageError("Cannot replace existing output file", _overwriteTarget))
+        RINOK(SendMessageError(result == XZipFileCommit::kTargetChanged
+            ? "The destination file changed during extraction" : "Cannot replace existing output file", _overwriteTarget))
         return result;
       }
       _overwriteStage.DisableDeleting();

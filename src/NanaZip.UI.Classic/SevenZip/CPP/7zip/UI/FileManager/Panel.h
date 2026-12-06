@@ -454,6 +454,8 @@ public:
   bool _listSnapshotFlatMode = false;
   ULONGLONG _autoRefreshFirstTick = 0;
   ULONGLONG _autoRefreshLastTick = 0;
+  ULONGLONG _autoRefreshRetryTick = 0;
+  unsigned _autoRefreshRetryDelay = 0;
   bool _autoRefreshErrorReported = false;
   void ClearFileList();
   void ReportListRefreshError(HRESULT result);

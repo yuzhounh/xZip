@@ -66,12 +66,16 @@ FString GetWorkDir(const NWorkDir::CInfo &workDirInfo, const FString &path, FStr
 
 HRESULT CWorkDirTempFile::CreateTempFile(const FString &originalPath)
 {
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  RINOK(XZipFileCommit::CaptureTarget(originalPath, _originalTarget))
+  #endif
+  // **************** NanaZip Modification End ****************
   NWorkDir::CInfo workDirInfo;
   workDirInfo.Load();
   FString namePart;
   FString workDir = GetWorkDir(workDirInfo, originalPath, namePart);
   CreateComplexDir(workDir);
-  CTempFile tempFile;
   _outStreamSpec = new COutFileStream;
   OutStream = _outStreamSpec;
   if (!_tempFile.Create(workDir + namePart, &_outStreamSpec->File))
@@ -85,6 +89,15 @@ HRESULT CWorkDirTempFile::CreateTempFile(const FString &originalPath)
 HRESULT CWorkDirTempFile::MoveToOriginal(bool deleteOriginal)
 {
   OutStream.Release();
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  if (deleteOriginal)
+  {
+    _tempFile.DisableDeleting();
+    return XZipFileCommit::ReplaceFrom(_tempFile.GetPath(), _originalPath, NULL, NULL, &_originalTarget);
+  }
+  #endif
+  // **************** NanaZip Modification End ****************
   if (!_tempFile.MoveTo(_originalPath, deleteOriginal))
   {
     return GetLastError_noZero_HRESULT();

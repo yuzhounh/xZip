@@ -647,7 +647,11 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool reportError)
 
   const HRESULT rebuilt = RebuildFileList(state);
   if (rebuilt == S_OK)
+  {
+    _autoRefreshRetryTick = 0;
+    _autoRefreshRetryDelay = 0;
     _autoRefreshErrorReported = false;
+  }
   else if (reportError)
     ReportListRefreshError(rebuilt);
   return rebuilt;
@@ -1480,6 +1484,8 @@ namespace
 const int kLargeFileListThreshold = 4096;
 const ULONGLONG kAutoRefreshQuietTime = 750;
 const ULONGLONG kAutoRefreshMaxDelay = 2800;
+const unsigned kAutoRefreshRetryFirstDelay = 1000;
+const unsigned kAutoRefreshRetryMaxDelay = 30000;
 
 struct CFsListEntry
 {
@@ -1656,21 +1662,20 @@ void CPanel::OnTimer()
   CMyComPtr<IFolderWasChanged> folderWasChanged;
   if (_folder.QueryInterface(IID_IFolderWasChanged, &folderWasChanged) != S_OK)
     return;
-  Int32 wasChanged;
-  if (folderWasChanged->WasChanged(&wasChanged) != S_OK)
-    return;
+  Int32 wasChanged = 0;
   const ULONGLONG now = GetTickCount64();
-  if (wasChanged != 0)
+  if (folderWasChanged->WasChanged(&wasChanged) == S_OK && wasChanged != 0)
   {
     if (_autoRefreshFirstTick == 0)
       _autoRefreshFirstTick = now;
     _autoRefreshLastTick = now;
   }
-  if (_autoRefreshFirstTick == 0)
+  const bool retryPending = _autoRefreshRetryTick != 0;
+  if (retryPending ? now < _autoRefreshRetryTick : _autoRefreshFirstTick == 0)
     return;
 
   const bool largeFsFolder = IsFSFolder() && _listView.GetItemCount() >= kLargeFileListThreshold;
-  if (largeFsFolder && now - _autoRefreshLastTick < kAutoRefreshQuietTime &&
+  if (!retryPending && largeFsFolder && now - _autoRefreshLastTick < kAutoRefreshQuietTime &&
       now - _autoRefreshFirstTick < kAutoRefreshMaxDelay)
     return;
   _autoRefreshFirstTick = 0;
@@ -1680,12 +1685,21 @@ void CPanel::OnTimer()
   const bool incremental = largeFsFolder && _listSnapshotReady && !_flatMode &&
       !_listSnapshotFlatMode && !_showRealFileIcons && _folderGetItemName;
   const HRESULT result = incremental ? RefreshLargeFileList(state) : RefreshListCtrl(state, false);
-  if (result == S_OK)
-    _autoRefreshErrorReported = false;
-  else if (result != E_ABORT && !_autoRefreshErrorReported)
+  if (result == S_OK || result == E_ABORT)
+  {
+    _autoRefreshRetryTick = 0;
+    _autoRefreshRetryDelay = 0;
+    if (result == S_OK)
+      _autoRefreshErrorReported = false;
+    return;
+  }
+
+  _autoRefreshRetryDelay = _autoRefreshRetryDelay == 0 ? kAutoRefreshRetryFirstDelay
+      : MyMin(_autoRefreshRetryDelay * 2, kAutoRefreshRetryMaxDelay);
+  _autoRefreshRetryTick = GetTickCount64() + _autoRefreshRetryDelay;
+  if (!_autoRefreshErrorReported)
   {
     _autoRefreshErrorReported = true;
-    _autoRefreshFirstTick = _autoRefreshLastTick = now;
     CDisableTimerProcessing timerProcessing(*this);
     ReportListRefreshError(result);
   }

@@ -6,7 +6,9 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include <iostream>
+#include <string>
 #include <vector>
+#pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "uuid.lib")
@@ -74,6 +76,39 @@ static int CheckExplorerMenu(PCIDLIST_ABSOLUTE item, int expectedCount)
 }
 // **************** NanaZip Modification End ****************
 
+// **************** NanaZip Modification Start ****************
+struct DefaultMenuRegistry
+{
+    HKEY Key = nullptr;
+    std::wstring Path;
+    bool OwnsKey = false;
+    bool Overridden = false;
+
+    bool Open()
+    {
+        Path = L"Software\\xZip Menu Smoke " + std::to_wstring(GetCurrentProcessId()) +
+            L"-" + std::to_wstring(GetTickCount64());
+        DWORD disposition;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, Path.c_str(), 0, nullptr, REG_OPTION_VOLATILE,
+                KEY_ALL_ACCESS, nullptr, &Key, &disposition) != ERROR_SUCCESS)
+            return false;
+        OwnsKey = disposition == REG_CREATED_NEW_KEY;
+        Overridden = OwnsKey && RegOverridePredefKey(HKEY_CURRENT_USER, Key) == ERROR_SUCCESS;
+        return Overridden;
+    }
+
+    ~DefaultMenuRegistry()
+    {
+        if (Overridden)
+            RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
+        if (Key)
+            RegCloseKey(Key);
+        if (OwnsKey)
+            RegDeleteKeyW(HKEY_CURRENT_USER, Path.c_str());
+    }
+};
+// **************** NanaZip Modification End ****************
+
 int wmain(int argc, wchar_t** argv)
 {
     if (argc < 2) return 2;
@@ -83,6 +118,8 @@ int wmain(int argc, wchar_t** argv)
     // **************** NanaZip Modification Start ****************
     const wchar_t *dllPath = nullptr;
     bool shellMenu = false;
+    bool defaultMenu = false;
+    DefaultMenuRegistry registry;
     struct Module {
         HMODULE Handle = nullptr;
         ~Module() { if (Handle) FreeLibrary(Handle); }
@@ -95,6 +132,7 @@ int wmain(int argc, wchar_t** argv)
     {
         // **************** NanaZip Modification Start ****************
         if (wcscmp(argv[i], L"--shell-menu") == 0) { shellMenu = true; continue; }
+        if (wcscmp(argv[i], L"--default-menu") == 0) { defaultMenu = true; continue; }
         // **************** NanaZip Modification End ****************
         // **************** NanaZip Modification Start ****************
         if (wcsncmp(argv[i], L"--dll=", 6) == 0)
@@ -120,6 +158,8 @@ int wmain(int argc, wchar_t** argv)
         items.push_back(id);
     }
     // **************** NanaZip Modification Start ****************
+    if (defaultMenu && (!dllPath || shellMenu))
+        return 2;
     if (shellMenu)
     {
         const int result = items.size() == 1 ? CheckExplorerMenu(items[0], expectedCount) : 2;
@@ -138,6 +178,11 @@ int wmain(int argc, wchar_t** argv)
     ComPtr<IExplorerCommand> root;
     if (dllPath)
     {
+        if (defaultMenu && !registry.Open())
+        {
+            std::cerr << "Cannot isolate the user registry for a default menu test.\n";
+            return 21;
+        }
         module.Handle = LoadLibraryExW(dllPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         if (!module.Handle) return 5;
         using GetClass = HRESULT (STDAPICALLTYPE *)(REFCLSID, REFIID, void **);

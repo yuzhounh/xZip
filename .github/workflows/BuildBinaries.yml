@@ -24,12 +24,16 @@ jobs:
       - name: Check native shell without Explorer or registration
         shell: pwsh
         run: |
-          & .\scripts\compile-smoke.cmd
+          & .\scripts\compile-menu-plan-tests.cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dll = @(Get-ChildItem -LiteralPath dist/Builds -Recurse -File -Filter NanaZip.ShellExtension.dll)
-          if ($dll.Count -ne 1) { throw 'Expected the single payload produced by this clean CI build.' }
-          & .\Output\shell-menu-smoke.exe "--dll=$($dll[0].FullName)" "$PWD\ReadMe.md"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = @(Get-ChildItem -LiteralPath dist -File -Filter 'xZip-v*-win-x64-Portable.zip')
+          if ($dll.Count -ne 1 -or $zip.Count -ne 1) { throw 'Expected one payload and one portable archive from this clean CI build.' }
+          # The default menus have four commands each. The smoke test excludes separators.
+          foreach ($selection in @("$PWD\ReadMe.md", $zip[0].FullName)) {
+            & .\Output\shell-menu-smoke.exe '--default-menu' '--expected-count=4' "--dll=$($dll[0].FullName)" $selection
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Upload Setup installer
         uses: actions/upload-artifact@v7.0.1
         with:

@@ -5,6 +5,13 @@
 
 #include "../../../Windows/FileDir.h"
 
+// **************** NanaZip Modification Start ****************
+#ifdef _WIN32
+#include "../../../Windows/FileName.h"
+#include <K7User.XZipFileCommit.h>
+#endif
+// **************** NanaZip Modification End ****************
+
 #include "../../Common/FileStreams.h"
 
 #include "ZipRegistry.h"
@@ -15,6 +22,11 @@ class CWorkDirTempFile
 {
   FString _originalPath;
   NWindows::NFile::NDir::CTempFile _tempFile;
+  // **************** NanaZip Modification Start ****************
+  #ifdef _WIN32
+  XZipFileCommit::CFileSnapshot _originalTarget;
+  #endif
+  // **************** NanaZip Modification End ****************
   COutFileStream *_outStreamSpec;
 public:
   CMyComPtr<IOutStream> OutStream;
